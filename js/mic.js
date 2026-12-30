@@ -1,0 +1,71 @@
+/* Opens the microphone and gives its sound at 16,000 samples a second. */
+(function () {
+  'use strict';
+
+  class Mic {
+    // onSound(Float32Array) is called about 50 times a second.
+    async open(onSound) {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('no-mic');
+      // Made first, while the tap still counts, because phones only start sound from a tap.
+      const Context = window.AudioContext || window.webkitAudioContext;
+      this.ctx = new Context();
+      this.ctx.resume();
+      try {
+        // Phone "improvements" change loudness and cut long notes, so they are switched off.
+        this.stream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+        });
+        await this.ctx.resume();
+        const source = this.ctx.createMediaStreamSource(this.stream);
+        const soft = this.ctx.createBiquadFilter();      // removes what 16,000 samples can't hold
+        soft.type = 'lowpass';
+        soft.frequency.value = 6500;
+        source.connect(soft);
+        const give = this.resampler(onSound);
+        try {
+          await this.ctx.audioWorklet.addModule('js/mic-worklet.js');
+          this.tap = new AudioWorkletNode(this.ctx, 'mic-tap');
+          this.tap.port.onmessage = e => give(e.data);
+          soft.connect(this.tap);
+          this.tap.connect(this.ctx.destination);    // silent, but some browsers only run connected parts
+        } catch (_) {
+          // Older way, for browsers without worklets.
+          this.tap = this.ctx.createScriptProcessor(1024, 1, 1);
+          this.tap.onaudioprocess = e => give(e.inputBuffer.getChannelData(0).slice());
+          soft.connect(this.tap);
+          this.tap.connect(this.ctx.destination);
+        }
+      } catch (error) {
+        this.close();
+        throw error;
+      }
+    }
+
+    resampler(onSound) {
+      const step = this.ctx.sampleRate / Pitch.RATE;
+      let pos = 0, last = 0;
+      return x => {
+        // `pos` counts from the last sample of the piece before.
+        const out = new Float32Array(Math.max(0, Math.ceil((x.length - pos) / step)));
+        let n = 0;
+        for (; pos < x.length; pos += step) {
+          const i = Math.floor(pos), k = pos - i;
+          const a = i ? x[i - 1] : last;
+          out[n++] = a + (x[i] - a) * k;
+        }
+        pos -= x.length;
+        last = x[x.length - 1];
+        onSound(out.subarray(0, n));
+      };
+    }
+
+    close() {
+      if (this.tap) { this.tap.onaudioprocess = null; if (this.tap.port) this.tap.port.onmessage = null; this.tap.disconnect(); }
+      if (this.stream) this.stream.getTracks().forEach(t => t.stop());
+      if (this.ctx && this.ctx.state !== 'closed') this.ctx.close();
+      this.tap = this.stream = this.ctx = null;
+    }
+  }
+
+  window.Mic = Mic;
+})();

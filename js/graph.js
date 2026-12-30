@@ -1,0 +1,156 @@
+/* Draws the pitch lines. Higher on the graph means a higher tone. */
+(function () {
+  'use strict';
+
+  const PER_SECOND = 40;     // width of one second when a long recording scrolls
+  const TIGHT = 26;          // a recording that fits at this width is shown whole
+  const NOW_AT = 0.38;       // where "now" sits when scrolling, so the next part is visible
+  const TOP = 30, BOTTOM = 34, SIDE = 14;
+
+  class Graph {
+    constructor(canvas) {
+      this.canvas = canvas;
+      this.ctx = canvas.getContext('2d');
+      this.view = { at: 0 };
+      this.size();
+      if (window.ResizeObserver) new ResizeObserver(() => { this.size(); this.draw(); }).observe(canvas);
+      const dark = window.matchMedia && matchMedia('(prefers-color-scheme: dark)');
+      if (dark && dark.addEventListener) dark.addEventListener('change', () => { this.colours(); this.draw(); });
+      this.colours();
+    }
+
+    colours() {
+      const css = getComputedStyle(document.documentElement);
+      const get = (name, other) => css.getPropertyValue(name).trim() || other;
+      this.c = {
+        original: get('--original', '#A9A9A0'), yours: get('--yours', '#2E5A4C'),
+        text: get('--text', '#292925'), muted: get('--muted', '#6B6B64'),
+        border: get('--border', '#DADAD3'), surface: get('--surface', '#FCFCFA'),
+      };
+    }
+
+    size() {
+      const box = this.canvas.getBoundingClientRect();
+      const scale = window.devicePixelRatio || 1;
+      this.w = box.width || 340;
+      this.h = box.height || 300;
+      this.canvas.width = Math.round(this.w * scale);
+      this.canvas.height = Math.round(this.h * scale);
+      this.ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    }
+
+    // `semis` is the original line, `seconds` its length, `frame` the seconds per point.
+    load(semis, seconds, frame) {
+      this.semis = semis;
+      this.seconds = seconds;
+      this.frame = frame;
+      const v = Array.from(semis).filter(s => s === s);
+      const lo = Pitch.percentile(v, 0.01), hi = Pitch.percentile(v, 0.99);
+      const room = Math.max(2, (10 - (hi - lo)) / 2);     // never zoom in on less than 10 semitones
+      this.lo = lo - room;
+      this.hi = hi + room;
+      this.view = { at: 0 };
+    }
+
+    get inner() { return this.w - 2 * SIDE; }
+    get whole() { return this.seconds * TIGHT <= this.inner; }
+    get visible() { return this.whole ? this.seconds : this.inner / PER_SECOND; }
+
+    // Seconds at the left edge for the moment being looked at.
+    left(at) {
+      if (this.whole) return 0;
+      return Math.max(0, Math.min(this.seconds - this.visible, at - this.visible * NOW_AT));
+    }
+
+    x(t) { return SIDE + (t - this.start) / this.visible * this.inner; }
+    y(s) {
+      const k = (s - this.lo) / (this.hi - this.lo);
+      return this.h - BOTTOM - Math.max(-0.04, Math.min(1.04, k)) * (this.h - TOP - BOTTOM);
+    }
+
+    line(semis, shift, colour, width) {
+      const g = this.ctx;
+      const from = Math.max(0, Math.floor(this.start / this.frame) - 1);
+      const to = Math.min(semis.length, Math.ceil((this.start + this.visible) / this.frame) + 1);
+      g.strokeStyle = colour;
+      g.lineWidth = width;
+      g.lineCap = g.lineJoin = 'round';
+      g.beginPath();
+      let last = -9;
+      for (let i = from; i < to; i++) {
+        if (semis[i] !== semis[i]) continue;
+        const x = this.x((i + 0.5) * this.frame), y = this.y(semis[i] - shift);
+        // Gaps of up to 60 ms are joined. Longer ones stay open, because the voice stopped.
+        if (i - last > 4) { g.moveTo(x, y); g.lineTo(x + 0.01, y); } else g.lineTo(x, y);
+        last = i;
+      }
+      g.stroke();
+    }
+
+    dot(x, y, r, fill, ring) {
+      const g = this.ctx;
+      g.beginPath();
+      g.arc(x, y, r, 0, 2 * Math.PI);
+      g.fillStyle = fill;
+      g.fill();
+      if (ring) { g.lineWidth = 2; g.strokeStyle = ring; g.stroke(); }
+    }
+
+    /*
+      view.at     the moment to look at, in seconds
+      view.now    draws the "now" line there
+      view.yours  your line, view.shift moves it to the height of the original
+    */
+    draw(view) {
+      if (view) this.view = view;
+      if (!this.semis) return;
+      const v = this.view, g = this.ctx;
+      this.start = this.left(v.at || 0);
+      g.clearRect(0, 0, this.w, this.h);
+
+      g.save();
+      g.beginPath();
+      g.rect(SIDE - 8, 0, this.inner + 16, this.h);
+      g.clip();
+      this.line(this.semis, 0, this.c.original, 7);
+      if (v.now) {
+        const x = Math.round(this.x(v.at));
+        g.strokeStyle = this.c.text;
+        g.lineWidth = 1.5;
+        g.beginPath();
+        g.moveTo(x, TOP - 6);
+        g.lineTo(x, this.h - BOTTOM + 8);
+        g.stroke();
+      }
+      if (v.yours) this.line(v.yours, v.shift || 0, this.c.yours, 3);
+      if (v.now) {
+        const i = Math.floor(v.at / this.frame);
+        const s = this.semis[i];
+        if (s === s && s !== undefined) this.dot(this.x(v.at), this.y(s), 6, this.c.surface, this.c.muted);
+        if (v.yours) {
+          let j = v.yours.length - 1;
+          while (j > v.yours.length - 6 && v.yours[j] !== v.yours[j]) j--;
+          if (v.yours[j] === v.yours[j] && j >= 0) this.dot(this.x((j + 0.5) * this.frame), this.y(v.yours[j] - (v.shift || 0)), 5, this.c.yours);
+        }
+      }
+      g.restore();
+
+      g.fillStyle = this.c.muted;
+      g.textBaseline = 'middle';
+      g.textAlign = 'left';
+      g.font = '14px Inter, system-ui, sans-serif';
+      g.fillText('High', SIDE, 16);
+      g.fillText('Low', SIDE, this.h - 15);
+      g.font = '13px "IBM Plex Mono", ui-monospace, monospace';
+      g.textAlign = 'right';
+      g.fillText((v.now || !this.whole ? clock(v.at || 0) + ' / ' : '') + clock(this.seconds), this.w - SIDE, this.h - 15);
+    }
+  }
+
+  function clock(s) {
+    s = Math.max(0, Math.round(s));
+    return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  }
+
+  window.Graph = Graph;
+})();
