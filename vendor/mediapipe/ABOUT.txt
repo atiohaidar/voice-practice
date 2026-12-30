@@ -1,0 +1,7 @@
+MediaPipe Tasks Vision 0.10.21 and its Face Landmarker model (float16, version 1), by Google.
+License: Apache License 2.0, see LICENSE.
+
+vision_bundle.js is the package's vision_bundle.mjs with a new file name and without its source map line.
+The other files are unchanged.
+
+Newer versions (1.x) send usage numbers to Google. This version does not, so keep it pinned.

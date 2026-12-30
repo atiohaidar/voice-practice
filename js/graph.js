@@ -5,6 +5,7 @@
   const PER_SECOND = 40;     // width of one second when a long recording scrolls
   const TIGHT = 26;          // a recording that fits at this width is shown whole
   const NOW_AT = 0.38;       // where "now" sits when scrolling, so the next part is visible
+  const FREE_AT = 0.82;      // the same without an original, because there is no next part
   const TOP = 30, BOTTOM = 34, SIDE = 14;
 
   class Graph {
@@ -44,20 +45,51 @@
       this.semis = semis;
       this.seconds = seconds;
       this.frame = frame;
-      const v = Array.from(semis).filter(s => s === s);
-      const lo = Pitch.percentile(v, 0.01), hi = Pitch.percentile(v, 0.99);
-      const room = Math.max(2, (10 - (hi - lo)) / 2);     // never zoom in on less than 10 semitones
-      this.lo = lo - room;
-      this.hi = hi + room;
+      this.free = false;
+      [this.lo, this.hi] = this.range(semis);
       this.view = { at: 0 };
     }
 
+    // For speaking without an original: only your line, on an endless graph.
+    loadFree(frame) {
+      this.semis = [];
+      this.frame = frame;
+      this.free = true;
+      this.lo = this.hi = null;
+      this.view = { at: 0 };
+    }
+
+    // The free recording is over, so its length and heights are known.
+    endFree(yours, seconds) {
+      this.free = false;
+      this.seconds = seconds;
+      [this.lo, this.hi] = this.range(yours);
+    }
+
+    // The lowest and highest tone to show, with some room around them.
+    range(semis) {
+      const v = Array.from(semis).filter(s => s === s);
+      const lo = Pitch.percentile(v, 0.01), hi = Pitch.percentile(v, 0.99);
+      const room = Math.max(2, (10 - (hi - lo)) / 2);     // never zoom in on less than 10 semitones
+      return [lo - room, hi + room];
+    }
+
+    // While you speak, the heights widen slowly instead of jumping.
+    follow(yours) {
+      if (!yours.some(s => s === s)) return;
+      const [lo, hi] = this.range(yours);
+      const first = this.lo === null;
+      this.lo = first ? lo : this.lo + (Math.min(lo, this.lo) - this.lo) * 0.25;
+      this.hi = first ? hi : this.hi + (Math.max(hi, this.hi) - this.hi) * 0.25;
+    }
+
     get inner() { return this.w - 2 * SIDE; }
-    get whole() { return this.seconds * TIGHT <= this.inner; }
+    get whole() { return !this.free && this.seconds * TIGHT <= this.inner; }
     get visible() { return this.whole ? this.seconds : this.inner / PER_SECOND; }
 
     // Seconds at the left edge for the moment being looked at.
     left(at) {
+      if (this.free) return Math.max(0, at - this.visible * FREE_AT);
       if (this.whole) return 0;
       return Math.max(0, Math.min(this.seconds - this.visible, at - this.visible * NOW_AT));
     }
@@ -87,6 +119,19 @@
       g.stroke();
     }
 
+    // A strip under the line: strong where you looked at the camera, faint where you did not.
+    eyes(spans) {
+      const g = this.ctx, y = this.h - BOTTOM + 7;
+      for (const [from, to, looking] of spans) {
+        const a = Math.max(SIDE, this.x(from)), b = Math.min(this.w - SIDE, this.x(to));
+        if (b <= a) continue;
+        g.globalAlpha = looking ? 0.55 : 1;
+        g.fillStyle = looking ? this.c.yours : this.c.border;
+        g.fillRect(a, looking ? y - 2 : y, b - a, looking ? 5 : 1);
+      }
+      g.globalAlpha = 1;
+    }
+
     dot(x, y, r, fill, ring) {
       const g = this.ctx;
       g.beginPath();
@@ -112,7 +157,8 @@
       g.beginPath();
       g.rect(SIDE - 8, 0, this.inner + 16, this.h);
       g.clip();
-      this.line(this.semis, 0, this.c.original, 7);
+      if (v.eyes) this.eyes(v.eyes);
+      if (this.semis.length) this.line(this.semis, 0, this.c.original, 7);
       if (v.now) {
         const x = Math.round(this.x(v.at));
         g.strokeStyle = this.c.text;
@@ -122,12 +168,12 @@
         g.lineTo(x, this.h - BOTTOM + 8);
         g.stroke();
       }
-      if (v.yours) this.line(v.yours, v.shift || 0, this.c.yours, 3);
+      if (v.yours && this.lo !== null) this.line(v.yours, v.shift || 0, this.c.yours, 3);
       if (v.now) {
         const i = Math.floor(v.at / this.frame);
         const s = this.semis[i];
         if (s === s && s !== undefined) this.dot(this.x(v.at), this.y(s), 6, this.c.surface, this.c.muted);
-        if (v.yours) {
+        if (v.yours && this.lo !== null) {
           let j = v.yours.length - 1;
           while (j > v.yours.length - 6 && v.yours[j] !== v.yours[j]) j--;
           if (v.yours[j] === v.yours[j] && j >= 0) this.dot(this.x((j + 0.5) * this.frame), this.y(v.yours[j] - (v.shift || 0)), 5, this.c.yours);
@@ -143,7 +189,7 @@
       g.fillText('Low', SIDE, this.h - 15);
       g.font = '13px "IBM Plex Mono", ui-monospace, monospace';
       g.textAlign = 'right';
-      g.fillText((v.now || !this.whole ? clock(v.at || 0) + ' / ' : '') + clock(this.seconds), this.w - SIDE, this.h - 15);
+      g.fillText(this.free ? clock(v.at || 0) : (v.now || !this.whole ? clock(v.at || 0) + ' / ' : '') + clock(this.seconds), this.w - SIDE, this.h - 15);
     }
   }
 

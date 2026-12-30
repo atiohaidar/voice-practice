@@ -1,10 +1,11 @@
-/* Opens the microphone and gives its sound at 16,000 samples a second. */
+/* Opens the microphone (and the camera, if asked) and gives its sound at 16,000 samples a second. */
 (function () {
   'use strict';
 
   class Mic {
     // onSound(Float32Array) is called about 50 times a second.
-    async open(onSound) {
+    // With camera, `stream` also holds the picture. If only the camera fails, the voice still opens.
+    async open(onSound, camera) {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('no-mic');
       // Made first, while the tap still counts, because phones only start sound from a tap.
       const Context = window.AudioContext || window.webkitAudioContext;
@@ -12,9 +13,16 @@
       this.ctx.resume();
       try {
         // Phone "improvements" change loudness and cut long notes, so they are switched off.
-        this.stream = await navigator.mediaDevices.getUserMedia({
-          audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
-        });
+        const audio = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+        const video = { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } };
+        try {
+          this.stream = await navigator.mediaDevices.getUserMedia(camera ? { audio, video } : { audio });
+          this.camera = !!camera;
+        } catch (error) {
+          if (!camera) throw error;
+          this.stream = await navigator.mediaDevices.getUserMedia({ audio });
+          this.camera = false;
+        }
         await this.ctx.resume();
         const source = this.ctx.createMediaStreamSource(this.stream);
         const soft = this.ctx.createBiquadFilter();      // removes what 16,000 samples can't hold

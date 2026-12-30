@@ -98,6 +98,14 @@
     return 10 * Math.log10(s / n + 1e-10);
   }
 
+  // What counts as silence depends on how loud this recording is.
+  function notSilent(db) {
+    const loud = percentile(db, 0.95);
+    const quiet = percentile(db, 0.05);
+    const gate = Math.max(-75, loud - 30, Math.min(quiet + 8, loud - 14));
+    return Uint8Array.from(db, v => (v > gate ? 1 : 0));
+  }
+
   // ---- A whole recording ----
 
   async function analyse(x, onProgress) {
@@ -106,13 +114,7 @@
     for (let f = 0; f < count; f++) db[f] = loudness(x, f * HOP - HOP / 2, 2 * HOP);
     const fine = new Float32Array(count * 2);      // loudness every 10 ms, for counting beats
     for (let f = 0; f < fine.length; f++) fine[f] = loudness(x, (f - 0.5) * HOP / 2, HOP);
-
-    // What counts as silence depends on how loud this recording is.
-    const loud = percentile(db, 0.95);
-    const quiet = percentile(db, 0.05);
-    const gate = Math.max(-75, loud - 30, Math.min(quiet + 8, loud - 14));
-    const sounding = new Uint8Array(count);
-    for (let f = 0; f < count; f++) sounding[f] = db[f] > gate ? 1 : 0;
+    const sounding = notSilent(db);
 
     const options = new Array(count);
     let last = Date.now();
@@ -190,7 +192,7 @@
   // ---- Live, one frame at a time ----
 
   class LiveReader {
-    constructor() { this.room = []; this.gate = -50; this.prev = 0; this.idle = 0; }
+    constructor() { this.room = []; this.recent = []; this.gate = -50; this.prev = 0; this.idle = 0; }
 
     // Call with room sound before the start, so quiet noise is not drawn as a voice.
     learnRoom(db) {
@@ -198,11 +200,20 @@
       this.gate = Math.min(-32, Math.max(-62, median(this.room) + 9));
     }
 
+    // Used when there is no countdown: learns the room from the quiet moments between words.
+    learnWhileTalking(db) {
+      this.recent.push(db);
+      if (this.recent.length > 250) this.recent.shift();
+      if (this.recent.length % 10 === 0 || this.recent.length === 250) {
+        this.gate = Math.min(-42, Math.max(-62, percentile(this.recent, 0.1) + 9));
+      }
+    }
+
     // Reads the newest pitch in x, up to sample `end`. Returns semitones or NaN.
     read(x, end) {
       const at = end - SPAN;
       if (at < 0 || loudness(x, end - 2 * HOP, 2 * HOP) < this.gate) return this.miss();
-      let best = null, bestCost = VOICED_LIMIT + 0.1;
+      let best = null, bestCost = VOICED_LIMIT + (this.idle ? 0 : 0.1);
       for (const c of candidates(x, at)) {
         const jump = this.prev ? 0.35 * Math.abs(Math.log2(c.lag / this.prev)) : 0;
         if (c.cost + jump < bestCost) { best = c; bestCost = c.cost + jump; }
@@ -358,22 +369,51 @@
     return median(v);
   }
 
+  /*
+    Loudness, speed and pauses of one recording. The live "More info" row and
+    the result screen both use this, so they show the same numbers.
+  */
+  function describe(a, from = 0, to = a.count) {
+    return { loudness: level(a, from, to), speed: beats(a, from, to), pauses: pauses(a.sounding, from, to) };
+  }
+
+  // Keeps those numbers ready while you speak.
+  class LiveNumbers {
+    constructor() { this.db = []; this.fine = []; }
+
+    // x holds n samples so far.
+    add(x, n) {
+      while (this.db.length * HOP + 1.5 * HOP <= n) this.db.push(loudness(x, this.db.length * HOP - HOP / 2, 2 * HOP));
+      while (this.fine.length * HOP / 2 + HOP / 2 <= n) this.fine.push(loudness(x, (this.fine.length - 0.5) * HOP / 2, HOP));
+    }
+
+    now() { return this.db.length ? this.db[this.db.length - 1] : -100; }
+
+    read(semis) {
+      const count = Math.min(this.db.length, semis.length, this.fine.length >> 1);
+      if (count < 10) return null;
+      const db = this.db.slice(0, count);
+      // A live pitch arrives one frame late, and is cleaned like a finished recording.
+      semis = Float32Array.from({ length: count }, (_, i) => (i + 1 < semis.length ? semis[i + 1] : NaN));
+      tidy(semis);
+      return describe({ semis, db, fine: this.fine, sounding: notSilent(db), count });
+    }
+  }
+
   // Compares your recording with the same stretch of the original.
   function compare(original, yours, firstFrame, lastFrame) {
     const to = Math.min(lastFrame, firstFrame + yours.count);
     const match = matchScore(thin(original.semis, firstFrame, to), thin(yours.semis, 0, yours.count));
     if (!match) return null;
-    const both = fn => ({ original: fn(original, firstFrame, to), yours: fn(yours, 0, yours.count) });
     return {
       score: match.score,
       shift: match.shift,
-      loudness: both(level),
-      speed: both(beats),
-      pauses: both((a, f, t) => pauses(a.sounding, f, t)),
+      original: describe(original, firstFrame, to),
+      yours: describe(yours),
     };
   }
 
-  const api = { RATE, HOP, FRAME_SEC, analyse, compare, matchScore, LiveReader, loudness, median, percentile };
+  const api = { RATE, HOP, FRAME_SEC, analyse, describe, compare, matchScore, LiveReader, LiveNumbers, loudness, median, percentile };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Pitch = api;
 })(typeof self !== 'undefined' ? self : this);
