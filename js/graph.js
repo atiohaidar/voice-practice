@@ -517,6 +517,7 @@
 
     /*
       view.at     the moment to look at, in seconds
+      view.done   your line is complete, so there is no dot at its end
       view.now    draws the "now" line there
       view.yours  your line, view.shift moves it to the height of the original
       view.late   moves your line back by so many seconds, onto the part you were following
@@ -576,7 +577,7 @@
           this.dot(this.x(v.at), this.y(s), 6 + 7 * k, k > 0.02 ? this.shades[this.shade(loud, i)] : this.c.surface, this.c.surface);
           this.ring(this.x(v.at), this.y(s), 7 + 7 * k);
         }
-        if (v.yours && this.lo !== null) {
+        if (v.yours && !v.done && this.lo !== null) {
           let j = v.yours.length - 1;
           while (j > v.yours.length - 6 && v.yours[j] !== v.yours[j]) j--;
           if (v.yours[j] === v.yours[j] && j >= 0) this.dot(this.x((j + 0.5) * this.frame - (v.late || 0)), this.y(v.yours[j] - (v.shift || 0)), 6, v.off && v.off[j] ? this.c.off : this.c.yours);
