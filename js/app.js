@@ -49,6 +49,7 @@
     $('use-laptop').hidden = !Mic.canShare;
     $('legend-off').hidden = !match || line;
     $('legend-strong').hidden = !match || !original || !original.marks.length;
+    $('legend-loud').hidden = graph.how !== 'line';
     $('legend-loud').textContent = match ? 'Thicker and purple is louder' : 'Thicker is louder';
     $('legend-loud').classList.toggle('coloured', match);
     $('legend-looking').hidden = !(camera && end && result && result.eyes);
@@ -112,7 +113,7 @@
       if (mine !== job) return;
       if (!hasVoice(a)) throw new Error('no-voice');
       original = trim(a);
-      original.loud = { ...loudness(original.semis, original.db), level: Measure.levels(original.semis, original.db) };
+      original.loud = { ...loudness(original.semis, original.db), level: Measure.levels(original.semis, original.db), soft: Float32Array.from(Measure.evened(original.db)) };
       original.marks = Measure.standOut(original);
       if (audio.src) URL.revokeObjectURL(audio.src);
       audio.src = URL.createObjectURL(file);
@@ -223,7 +224,7 @@
       semis: take(original.semis, 1), db: take(original.db, 1), sounding: take(original.sounding, 1),
       fine: take(original.fine, 2), count, seconds: count * FRAME,
     };
-    cut.loud = { level: take(original.loud.level, 1) };
+    cut.loud = { level: take(original.loud.level, 1), soft: take(original.loud.soft, 1), top: original.loud.top };
     cut.marks = original.marks.filter(m => m >= a && m < a + length).map(m => Math.floor((m - a) / rate));
     return cut;
   }
@@ -232,7 +233,7 @@
     const seconds = step === 'result' ? result.seconds : original.seconds;
     place = Math.max(0, Math.min(seconds, t));
     $('seek').value = place;
-    if (step === 'result') graph.draw({ at: place, yours: result.semis, shift: result.shift, late: result.late, marks: mode === 'match' ? aim.marks : null, weak: result.weak, off: result.off, eyes: result.eyes, loud: result.loud, loudOriginal: mode === 'match' ? aim.loud : null });
+    if (step === 'result') graph.draw({ at: place, yours: result.semis, shift: result.shift, late: result.late, marks: mode === 'match' ? aim.marks : null, weak: result.weak, off: result.off, eyes: result.eyes, loud: result.loud, hills: result.hills, loudOriginal: mode === 'match' ? aim.loud : null });
     else graph.draw({ at: place, now: !audio.paused || place > 0, part: [part.from, part.to], marks: original.marks, loudOriginal: original.loud });
   }
 
@@ -311,7 +312,7 @@
     else graph.loadFree(FRAME);
     show('live');
     clearNumbers();
-    graph.draw({ at: 0, now: match, marks: match ? aim.marks : null });
+    graph.draw({ at: 0, now: match, marks: match ? aim.marks : null, loudOriginal: match ? aim.loud : null });
     keepAwake(t);
     if (camera) await prepareEyes(t);
     if (take !== t) return;
@@ -464,8 +465,33 @@
     }
     if (graph.free && t.frames % 6 === 0) graph.follow(t.semis.slice(-1500));
     graph.draw({ at: Math.min(t.limit, (t.n + t.gone) / Pitch.RATE, mode === 'match' ? aim.seconds : Infinity), now: true, yours: t.semis, shift: t.shown, late: t.shownLate, marks: mode === 'match' ? aim.marks : null, off: mode === 'match' ? t.off : null, hint: mode === 'match' ? t.hint : null,
-      loud: t.loud.top === t.loud.top ? t.loud : null, loudOriginal: mode === 'match' ? aim.loud : null });
+      loud: t.loud.top === t.loud.top ? t.loud : null, hills: hillsNow(t), loudOriginal: mode === 'match' ? aim.loud : null });
     requestAnimationFrame(() => paint(t));
+  }
+
+  /*
+    Your loudness while you speak. With an original, it is put at the same level as the original.
+    Without one, the scale only goes up, when you get louder than before.
+  */
+  function hillsNow(t) {
+    const db = t.numbers.db;
+    if (graph.how !== 'below') { t.soft = null; return null; }
+    if (!t.soft) t.soft = [];
+    Measure.evened(db, t.soft, t.soft.length - 9);
+    if (mode !== 'match') {
+      const top = t.loud.top;
+      if (top === top) t.peak = t.peak === undefined ? top : Math.max(t.peak, top);
+      return t.peak === undefined ? null : { soft: t.soft, top: t.peak };
+    }
+    if (t.sure && (t.gain === undefined || t.frames % 30 === 0)) {
+      const pairs = [];
+      for (let j = Math.max(t.late, t.semis.length - 600); j < Math.min(t.semis.length, db.length); j += 3) if (j - t.late < aim.count) pairs.push([j - t.late, j]);
+      const now = Measure.gain(aim, { semis: t.semis, db }, pairs);
+      if (now === now) { if (t.gain === undefined) t.shownGain = now; t.gain = now; }
+    }
+    if (t.gain === undefined) return null;
+    t.shownGain += (t.gain - t.shownGain) * 0.05;
+    return { soft: t.soft, top: aim.loud.top + t.shownGain };
   }
 
   function drop() {
@@ -639,6 +665,8 @@
     const eyes = t.eyes && t.eyes.spans.length ? t.eyes.spans : null;
     result = { semis: yours.semis, shift: match ? c.shift : 0, seconds: match ? aim.seconds : yours.seconds, eyes, loud: loudness(yours.semis, yours.db),
       late: match ? c.late * FRAME : 0, off: match ? Measure.offPath(aim.semis, yours.semis, c.shift, c.pairs) : null };
+    const by = match ? Measure.gain(aim, yours, c.pairs) : 0;
+    result.hills = { soft: Measure.evened(yours.db), top: !match ? result.loud.top : by === by ? aim.loud.top + by : result.loud.top };
     if (!match) graph.endFree(yours.semis, yours.seconds);
     $('seek').max = result.seconds;
     show('result');
@@ -654,6 +682,7 @@
     const semis = Float32Array.from(t.semis), db = Float32Array.from(semis, (_, i) => t.numbers.db[i] || -100);
     if (!hasVoice({ semis })) { home(); say('No clear voice was heard in that sound.', true); return; }
     result = { semis, shift: 0, seconds: semis.length * FRAME, eyes: null, loud: loudness(semis, db), late: 0, off: null };
+    result.hills = { soft: Measure.evened(db), top: result.loud.top };
     graph.endFree(semis, result.seconds);
     $('seek').max = result.seconds;
     show('result');
@@ -836,6 +865,19 @@
   $('whole').addEventListener('pointerdown', e => { sliding = true; $('whole').setPointerCapture(e.pointerId); slide(e); });
   $('whole').addEventListener('pointermove', e => { if (sliding) slide(e); });
   for (const end of ['pointerup', 'pointercancel']) $('whole').addEventListener(end, () => { sliding = false; });
+
+  // Where the loudness is shown. This browser remembers it.
+  function setLoudness(how) {
+    graph.how = ['below', 'line', 'off'].includes(how) ? how : 'below';
+    $('how').value = graph.how;
+    $('legend-loud').hidden = graph.how !== 'line';
+    graph.draw();
+  }
+  $('how').addEventListener('change', e => {
+    setLoudness(e.target.value);
+    try { localStorage.setItem('loudness', graph.how); } catch (_) { /* private windows may not save */ }
+  });
+  try { setLoudness(localStorage.getItem('loudness')); } catch (_) { setLoudness('below'); }
 
   // Zoom: the buttons, two fingers, or Ctrl and the mouse wheel.
   function zoom(times) {

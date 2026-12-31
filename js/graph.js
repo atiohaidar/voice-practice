@@ -6,11 +6,12 @@
   const TIGHT = 26;          // a recording that fits at this width is shown whole
   const NOW_AT = 0.38;       // where "now" sits when scrolling, so the next part is visible
   const FREE_AT = 0.82;      // the same without an original, because there is no next part
-  const TOP = 20, BOTTOM = 34, LEFT = 74, SIDE = 14;
+  const TOP = 20, FOOT = 34, LEFT = 74, SIDE = 14;
   const CLOSEST = 6;         // how far you can zoom in
   const WIDEST = 0.25;       // and out: further than this, speech is only a grey block
   const LEAST = 14;          // semitones from the bottom to the top, at least
   const START = 18;          // the same while you speak without an original
+  const HILLS = 30;          // decibels from the bottom to the top of the loudness graph
   const STEPS = 8;           // shades between a soft and a loud part
   const WEIGHT = Array.from({ length: 17 }, (_, i) => Math.exp(-((i - 8) ** 2) / 18));
 
@@ -22,6 +23,7 @@
       this.ctx = canvas.getContext('2d');
       this.view = { at: 0 };
       this.zoom = 1;
+      this.how = 'below';      // where the loudness is: 'below' the line, on the 'line', or 'off'
       this.size();
       if (window.ResizeObserver) new ResizeObserver(() => { this.size(); this.draw(); }).observe(canvas);
       const dark = window.matchMedia && matchMedia('(prefers-color-scheme: dark)');
@@ -161,6 +163,10 @@
       }
     }
 
+    // The loudness graph is as high as the screen allows. The line stays above it.
+    get hill() { return this.how === 'below' ? Math.round(Math.min(76, (this.h - 60) * 0.22)) : 0; }
+    get bottom() { return FOOT + (this.hill && this.hill + 16); }
+
     get inner() { return this.w - LEFT - SIDE; }
     get whole() { return !this.free && this.visible >= this.seconds - 0.001; }
     // Seconds on the screen.
@@ -188,7 +194,7 @@
     x(t) { return LEFT + (t - this.start) / this.visible * this.inner; }
     y(s) {
       const k = (s - this.lo) / (this.hi - this.lo);
-      return this.h - BOTTOM - Math.max(-0.04, Math.min(1.04, k)) * (this.h - TOP - BOTTOM);
+      return this.h - this.bottom - Math.max(-0.04, Math.min(1.04, k)) * (this.h - TOP - this.bottom);
     }
 
     /*
@@ -218,7 +224,7 @@
         if (s !== s) continue;
         const x = this.x((i + 0.5) * this.frame - late), y = this.y(s - shift);
         const joined = i - last <= skip, shade = path ? this.shade(loud, i) : 0;
-        if (path) size = width * (0.6 + 0.85 * shade / STEPS);
+        if (path) size = width * (this.how === 'line' ? 0.6 + 0.85 * shade / STEPS : 0.85);
         else { const now = thick(i); size = joined ? size + (now - size) * 0.2 : now; }        // changes smoothly
         const colour = edge ? this.c.surface : path ? this.shades[shade] : off && off[i] ? this.c.off : this.c.yours;
         const wide = Math.round(size * 2) / 2 + (edge ? 3 : 0), next = colour + wide;
@@ -237,7 +243,40 @@
     }
 
     // 0 to STEPS: how loud this moment of the path is.
-    shade(loud, i) { return loud && loud.level ? Math.round(loud.level[i] * STEPS) || 0 : 0; }
+    shade(loud, i) { return this.how === 'line' && loud && loud.level ? Math.round(loud.level[i] * STEPS) || 0 : 0; }
+
+    /*
+      The loudness on its own, as hills under the line and at the same moments. `soft` is the loudness of
+      every point, evened out, and `top` is what counts as loud, the same from start to end.
+      The original is filled. Yours is a line over it, or filled when there is no original.
+    */
+    hills(soft, top, colour, filled, late = 0) {
+      const g = this.ctx, ground = this.h - FOOT;
+      if (!(top === top) || !soft) return;
+      const from = Math.max(0, Math.floor((this.start + late) / this.frame) - 1);
+      const to = Math.min(soft.length, Math.ceil((this.start + late + this.visible) / this.frame) + 1);
+      const skip = Math.max(1, Math.floor(0.7 / (this.frame / this.visible * this.inner)));
+      let first = null, x = 0;
+      g.beginPath();
+      for (let i = from; i < to; i += skip) {
+        const k = Math.max(0, Math.min(1.08, (soft[i] - top) / HILLS + 1)) ** 1.5;
+        x = this.x((i + 0.5) * this.frame - late);
+        if (first === null) { first = x; g.moveTo(x, ground - k * this.hill); } else g.lineTo(x, ground - k * this.hill);
+      }
+      if (first === null) return;
+      g.lineJoin = 'round';
+      if (filled) {
+        g.lineTo(x, ground);
+        g.lineTo(first, ground);
+        g.closePath();
+        g.fillStyle = colour;
+        g.fill();
+      } else {
+        g.strokeStyle = colour;
+        g.lineWidth = 2.5;
+        g.stroke();
+      }
+    }
 
     // A small arrow above the parts that stand out. Yellow and open where yours did not.
     marks(list, weak) {
@@ -269,7 +308,7 @@
       const w = g.measureText(text).width + 20, h = 28;
       const left = Math.max(LEFT, Math.min(this.w - SIDE - w, x - w / 2));
       let top = up ? y + 16 : y - 16 - h;
-      top = Math.max(4, Math.min(this.h - BOTTOM - h + 6, top));
+      top = Math.max(4, Math.min(this.h - this.bottom - h + 6, top));
       g.fillStyle = this.c.surface;
       g.strokeStyle = this.c.off;
       g.lineWidth = 1.5;
@@ -285,7 +324,7 @@
 
     // A strip under the line: strong where you looked at the camera, faint where you did not.
     eyes(spans) {
-      const g = this.ctx, y = this.h - BOTTOM + 7;
+      const g = this.ctx, y = this.h - this.bottom + 7;
       for (const [from, to, looking] of spans) {
         const a = Math.max(LEFT, this.x(from)), b = Math.min(this.w - SIDE, this.x(to));
         if (b <= a) continue;
@@ -297,7 +336,7 @@
     }
 
     places() {
-      const top = TOP + 8, bottom = this.h - BOTTOM - 8;
+      const top = TOP + 8, bottom = this.h - this.bottom - 8;
       return [['High', top], ['Middle', (top + bottom) / 2], ['Low', bottom]];
     }
 
@@ -353,7 +392,7 @@
       const box = map.getBoundingClientRect(), scale = window.devicePixelRatio || 1;
       if (!box.width) return;
       const w = box.width, h = box.height, v = this.view, own = !this.semis.length;
-      const semis = own ? v.yours : this.semis, loud = own ? null : v.loudOriginal;
+      const semis = own ? v.yours : this.semis, loud = own || this.how !== 'line' ? null : v.loudOriginal;
       if (!semis) return;
       if (!this.picture || this.picture.of !== semis || this.picture.loud !== loud || this.picture.w !== w || this.picture.h !== h) {
         const page = document.createElement('canvas');
@@ -405,7 +444,8 @@
       view.marks  the parts of the path that stand out, view.weak says which of them yours missed
       view.hint   where to go: { up, much }
       view.loud   { db, top } of your line, for its thickness
-      view.loudOriginal   { level } of the path, for its thickness and colour
+      view.loudOriginal   { level } of the path, for its thickness and colour, and { soft, top } for its hills
+      view.hills  { soft, top } of your voice
     */
     draw(view) {
       if (view) this.view = view;
@@ -422,6 +462,13 @@
       this.levels();
       if (v.part && v.part[1] - v.part[0] < this.seconds - 0.05) this.dim(v.part);
       if (v.eyes) this.eyes(v.eyes);
+      if (this.how === 'below') {
+        const o = this.semis.length ? v.loudOriginal : null, y = v.hills;
+        if (o) this.hills(o.soft, o.top, this.c.original, true);
+        if (y) this.hills(y.soft, y.top, this.c.yours, !this.semis.length, v.late);
+        g.fillStyle = this.c.border;
+        g.fillRect(LEFT, this.h - FOOT, this.inner, 1);
+      }
       if (this.semis.length) this.line(this.semis, 0, 13, v.loudOriginal, null, true);
       if (v.now) {
         const x = Math.round(this.x(v.at));
@@ -429,19 +476,20 @@
         g.lineWidth = 1.5;
         g.beginPath();
         g.moveTo(x, TOP - 6);
-        g.lineTo(x, this.h - BOTTOM + 8);
+        g.lineTo(x, this.h - FOOT + 4);
         g.stroke();
       }
+      const mine = this.how === 'line' ? v.loud : null;
       if (v.yours && this.lo !== null) {
-        if (this.semis.length) this.line(v.yours, v.shift || 0, 4, v.loud, null, false, v.late, true);      // a light edge, to see it on purple
-        this.line(v.yours, v.shift || 0, 4, v.loud, v.off, false, v.late);
+        if (this.semis.length) this.line(v.yours, v.shift || 0, 4, mine, null, false, v.late, true);      // a light edge, to see it on purple
+        this.line(v.yours, v.shift || 0, 4, mine, v.off, false, v.late);
       }
       let spot = this.h / 2;
       if (v.now) {
         const i = Math.floor(v.at / this.frame);
         const s = this.semis[i];
         if (s === s && s !== undefined) {
-          const loud = v.loudOriginal, k = loud && loud.level ? loud.level[i] : 0;
+          const loud = v.loudOriginal, k = this.how === 'line' && loud && loud.level ? loud.level[i] : 0;
           this.dot(this.x(v.at), this.y(s), 6 + 7 * k, k > 0.02 ? this.shades[this.shade(loud, i)] : this.c.surface, this.c.surface);
           this.ring(this.x(v.at), this.y(s), 7 + 7 * k);
         }
@@ -461,6 +509,7 @@
       g.textAlign = 'left';
       g.font = '14px Inter, system-ui, sans-serif';
       for (const [name, y] of this.places()) g.fillText(name, SIDE, y);
+      if (this.how === 'below') { g.font = '12px Inter, system-ui, sans-serif'; g.fillText('Loudness', SIDE, this.h - FOOT - this.hill / 2); }
       g.font = '13px "IBM Plex Mono", ui-monospace, monospace';
       g.textAlign = 'right';
       g.fillText(this.free ? clock(v.at || 0) : (v.now || !this.whole ? clock(v.at || 0) + ' / ' : '') + clock(this.seconds), this.w - SIDE, this.h - 15);

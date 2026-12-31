@@ -152,6 +152,8 @@ progress { width: 200px; max-width: 60%; height: 6px; accent-color: var(--yours)
 .is-loud::before { height: 7px; background: linear-gradient(var(--muted), var(--muted)); clip-path: polygon(0 40%, 100% 0, 100% 100%, 0 60%); }
 
 .is-loud.coloured::before { height: 12px; background: linear-gradient(90deg, var(--original), var(--loud)); }
+.legend .how::before { content: none; }
+.how select { height: 36px; padding: 0 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); font: 400 14px Inter, system-ui, sans-serif; }
 .is-looking::before { height: 5px; background: var(--yours); opacity: .55; }
 
 /* The camera picture */

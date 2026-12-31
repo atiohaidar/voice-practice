@@ -22,6 +22,26 @@
     return out.filter(([a, b]) => b - a >= frames(0.16));
   }
 
+  // The loudness evened out over about 0.2 s, for the hills under the line. `from` works out only the newest part.
+  function evened(db, out = [], from = 0) {
+    for (let i = Math.max(0, from); i < db.length; i++) {
+      let sum = 0, all = 0;
+      for (let k = Math.max(0, i - 8); k <= i + 8 && k < db.length; k++) { const w = Math.exp(-((k - i) ** 2) / 18); sum += w * db[k]; all += w; }
+      out[i] = sum / all;
+    }
+    return out;
+  }
+
+  /*
+    How much louder your microphone is than the original, in decibels: the middle of all moments where both
+    have a voice. So being closer to the microphone does not count, only which parts are stronger or weaker.
+  */
+  function gain(original, yours, pairs) {
+    const d = [];
+    for (const [i, j] of pairs) if (original.semis[i] === original.semis[i] && yours.semis[j] === yours.semis[j]) d.push(yours.db[j] - original.db[i]);
+    return d.length < 20 ? NaN : Pitch.median(d);
+  }
+
   /*
     How loud every moment is, from 0 to 1, for the colour of the path. The scale is the recording itself:
     0 for its soft parts and 1 for its loud ones, the same from start to end. Evened out over about 0.2 s,
@@ -245,7 +265,7 @@
     return v.length < frames(1) ? null : { low: Pitch.percentile(v, 0.02), high: Pitch.percentile(v, 0.98) };
   }
 
-  const api = { phrases, tune, timing, longNotes, breath, range, offPath, standOut, sameStress, levels };
+  const api = { phrases, tune, timing, longNotes, breath, range, offPath, standOut, sameStress, levels, evened, gain };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Measure = api;
 })(typeof self !== 'undefined' ? self : this);
