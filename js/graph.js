@@ -70,7 +70,8 @@
     range(semis) {
       const v = Array.from(semis).filter(s => s === s);
       const lo = Pitch.percentile(v, 0.01), hi = Pitch.percentile(v, 0.99);
-      const room = Math.max(2, (10 - (hi - lo)) / 2);     // never zoom in on less than 10 semitones
+      // Never zoom in on less than two octaves, so a small change also looks small.
+      const room = Math.max(2, (24 - (hi - lo)) / 2);
       return [lo - room, hi + room];
     }
 
@@ -132,6 +133,39 @@
       g.globalAlpha = 1;
     }
 
+    // Faint lines at the notes C and G, to see how big a step is.
+    notes() {
+      if (this.lo === null || this.lo === undefined) return;
+      const g = this.ctx;
+      g.fillStyle = this.c.muted;
+      g.strokeStyle = this.c.border;
+      g.lineWidth = 1;
+      g.font = '12px "IBM Plex Mono", ui-monospace, monospace';
+      g.textAlign = 'right';
+      g.textBaseline = 'bottom';
+      for (let s = Math.ceil(this.lo); s <= this.hi; s++) {
+        const name = Measure.note(s);
+        if (!/^[CG]\d/.test(name)) continue;
+        const y = Math.round(this.y(s)) + 0.5;
+        if (y < TOP + 6 || y > this.h - BOTTOM) continue;
+        g.beginPath();
+        g.moveTo(SIDE, y);
+        g.lineTo(this.w - SIDE, y);
+        g.stroke();
+        g.fillText(name, this.w - SIDE, y - 1);
+      }
+    }
+
+    // Dims what is outside the part you practise.
+    shade([from, to]) {
+      const g = this.ctx, a = this.x(from), b = this.x(to);
+      g.fillStyle = this.c.border;
+      g.globalAlpha = 0.45;
+      g.fillRect(0, 0, Math.max(0, a), this.h);
+      g.fillRect(b, 0, Math.max(0, this.w - b), this.h);
+      g.globalAlpha = 1;
+    }
+
     dot(x, y, r, fill, ring) {
       const g = this.ctx;
       g.beginPath();
@@ -157,6 +191,8 @@
       g.beginPath();
       g.rect(SIDE - 8, 0, this.inner + 16, this.h);
       g.clip();
+      this.notes();
+      if (v.part && v.part[1] - v.part[0] < this.seconds - 0.05) this.shade(v.part);
       if (v.eyes) this.eyes(v.eyes);
       if (this.semis.length) this.line(this.semis, 0, this.c.original, 7);
       if (v.now) {
