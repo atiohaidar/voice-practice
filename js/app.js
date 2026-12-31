@@ -1,7 +1,8 @@
 /*
-  Three ways to practice:
+  Four ways to practice:
     voice    speak, and see your own line
     camera   the same, and it checks if you look at the camera
+    laptop   the line of a sound playing on this computer; only the line, the sound is not kept
     match    upload a voice, then follow its line with yours, all of it or one part
   The steps are: home, past, line (only for match), live, result.
 */
@@ -45,6 +46,7 @@
     $('legend-original').hidden = !match;
     $('legend-yours').hidden = line || !(match || (camera && end));
     $('legend-yours').textContent = match ? 'You, on the path' : 'Your voice';
+    $('use-laptop').hidden = !Mic.canShare;
     $('legend-off').hidden = !match || line;
     $('legend-strong').hidden = !match || !original || !original.marks.length;
     $('legend-loud').textContent = match ? 'Thicker and purple is louder' : 'Thicker is louder';
@@ -52,17 +54,17 @@
     $('legend-looking').hidden = !(camera && end && result && result.eyes);
     $('play').hidden = !line;
     $('match').hidden = !(line || end);
-    $('match').textContent = end ? 'Try again' : 'Match it with your voice';
+    $('match').textContent = end ? (mode === 'laptop' ? 'Listen again' : 'Try again') : 'Match it with your voice';
     $('match').disabled = false;
     $('stop').hidden = !live;
-    $('more').hidden = !(live || line);
+    $('more').hidden = !(live || line) || mode === 'laptop';
     showMore();
     $('live-eye-part').hidden = !camera;
     $('choose').hidden = $('rate').hidden = !line;
     $('part').hidden = !(line && choosing);
     $('home').hidden = !(line || end || past);
     $('home').textContent = past ? 'Back' : 'Start over';
-    $('result').hidden = !end;
+    $('result').hidden = !end || mode === 'laptop';
     $('past').hidden = !past;
     $('open-past').hidden = !history().length;
     $('count').hidden = true;
@@ -273,13 +275,13 @@
     if (take) return;
     mode = how;
     if (how === 'match') aim = cutPart();
-    const match = how === 'match', camera = how === 'camera';
+    const match = how === 'match', camera = how === 'camera', laptop = how === 'laptop';
     pause();
-    for (const id of ['match', 'use-voice', 'use-camera']) $(id).disabled = true;
-    say(camera ? 'Allow the camera and the microphone to start.' : 'Allow the microphone to start.');
+    for (const id of ['match', 'use-voice', 'use-camera', 'use-laptop']) $(id).disabled = true;
+    say(laptop ? 'Choose the tab that makes the sound, and turn on sharing its sound.' : camera ? 'Allow the camera and the microphone to start.' : 'Allow the microphone to start.');
     const mic = new Mic();
     const t = {
-      mic, camera, limit: match ? aim.seconds + 1 : LONGEST,
+      mic, camera, limit: match ? aim.seconds + 1 : laptop ? 60 * 60 : LONGEST, gone: 0,
       x: new Float32Array(Pitch.RATE * (match ? Math.ceil(aim.seconds + 2) : 30)), n: 0,
       reader: new Pitch.LiveReader(), numbers: new Pitch.LiveNumbers(), semis: [], off: [], far: [], hint: null, hintAt: 0,
       gaps: [], shift: match ? null : 0, shown: 0, late: 0, shownLate: 0, going: false, over: false, eyes: null, eyeProblem: '',
@@ -288,9 +290,9 @@
     let problem = null;
     if (camera) Eyes.load().catch(() => {});       // starts loading while you answer the question
     try {
-      await mic.open(piece => hear(t, piece), camera, () => lost(t));
+      await mic.open(piece => hear(t, piece), camera, () => lost(t), laptop);
     } catch (error) { problem = error; }
-    for (const id of ['match', 'use-voice', 'use-camera']) $(id).disabled = false;
+    for (const id of ['match', 'use-voice', 'use-camera', 'use-laptop']) $(id).disabled = false;
     if (take !== t) return mic.close();
     if (problem) {
       take = null;
@@ -299,7 +301,9 @@
         NotFoundError: 'No microphone was found on this device.',
         NotReadableError: 'Another app is using the microphone. Close it, then try again.',
       };
-      say(why[problem.name] || 'The microphone can’t be opened here.', true);
+      if (laptop) say(problem.message === 'no-sound' ? 'No sound was shared. Try again, choose the tab, and turn on sharing its sound.'
+        : problem.name === 'NotAllowedError' ? 'Nothing was shared. Try again and choose the tab that makes the sound.' : 'The sound of this computer can’t be shared here.', true);
+      else say(why[problem.name] || 'The microphone can’t be opened here.', true);
       return;
     }
 
@@ -327,7 +331,8 @@
       $('count').hidden = true;
     }
     if (t.eyes) t.eyes.begin();
-    if (!match) say(t.eyeProblem || 'Speak now. Your voice draws the line.', !!t.eyeProblem);
+    if (laptop) say('Play the sound now. One clear voice works best. Sounds behind it give a wrong line.');
+    else if (!match) say(t.eyeProblem || 'Speak now. Your voice draws the line.', !!t.eyeProblem);
     t.going = true;
     paint(t);
     tick(t);
@@ -347,7 +352,7 @@
     if (take !== t) return;
     const part = t.going;
     await finish();
-    if (!take && (step === 'result' || !part)) say('The microphone was disconnected, so the recording stopped.', true);
+    if (!take && (step === 'result' || !part)) say(mode === 'laptop' ? 'Sharing was stopped.' : 'The microphone was disconnected, so the recording stopped.', mode !== 'laptop');
   }
 
   // Every new piece of sound comes here.
@@ -356,6 +361,15 @@
     if (!t.going) {                  // before the start: learn how loud the room is
       if (mode === 'match') t.reader.learnRoom(Pitch.loudness(piece, 0, piece.length || 1));
       return;
+    }
+    if (mode === 'laptop' && t.n + piece.length > t.x.length) {      // keeps the last 4 seconds, the rest is wiped
+      const cut = Math.floor(t.n / Pitch.HOP) * Pitch.HOP - 4 * Pitch.RATE;
+      t.x.copyWithin(0, cut, t.n);
+      t.n -= cut;
+      t.x.fill(0, t.n);
+      t.gone += cut;
+      t.reader.forget(cut);
+      t.numbers.forget(cut);
     }
     if (t.n + piece.length > t.x.length && mode !== 'match') {
       const bigger = new Float32Array(t.x.length * 2);
@@ -366,10 +380,10 @@
     t.x.set(piece.subarray(0, fits), t.n);
     t.n += fits;
     t.numbers.add(t.x, t.n);
-    while ((t.semis.length + 1) * Pitch.HOP <= t.n) {
+    while ((t.semis.length + 1) * Pitch.HOP - t.gone <= t.n) {
       const i = t.semis.length;
       if (mode !== 'match') t.reader.learnWhileTalking(t.numbers.now());
-      t.reader.read(t.x, (i + 1) * Pitch.HOP, t.semis);
+      t.reader.read(t.x, (i + 1) * Pitch.HOP - t.gone, t.semis);
       const s = t.semis[i];
       if (mode !== 'match') continue;
       const o = aim.semis[i];
@@ -377,7 +391,7 @@
       if (t.shift === null ? s === s : i % 10 === 0) align(t, i);
       guide(t, i);
     }
-    if (t.n >= t.limit * Pitch.RATE) finish();
+    if (t.n + t.gone >= t.limit * Pitch.RATE) finish();
   }
 
   /*
@@ -449,7 +463,7 @@
       t.loud = { db: t.numbers.db, top: top === top ? (t.loud && t.loud.top === t.loud.top ? t.loud.top + (top - t.loud.top) * 0.3 : top) : NaN };
     }
     if (graph.free && t.frames % 6 === 0) graph.follow(t.semis.slice(-1500));
-    graph.draw({ at: Math.min(t.limit, t.n / Pitch.RATE, mode === 'match' ? aim.seconds : Infinity), now: true, yours: t.semis, shift: t.shown, late: t.shownLate, marks: mode === 'match' ? aim.marks : null, off: mode === 'match' ? t.off : null, hint: mode === 'match' ? t.hint : null,
+    graph.draw({ at: Math.min(t.limit, (t.n + t.gone) / Pitch.RATE, mode === 'match' ? aim.seconds : Infinity), now: true, yours: t.semis, shift: t.shown, late: t.shownLate, marks: mode === 'match' ? aim.marks : null, off: mode === 'match' ? t.off : null, hint: mode === 'match' ? t.hint : null,
       loud: t.loud.top === t.loud.top ? t.loud : null, loudOriginal: mode === 'match' ? aim.loud : null });
     requestAnimationFrame(() => paint(t));
   }
@@ -509,7 +523,7 @@
     $('more').textContent = open ? 'Less info' : 'More info';
     $('more').setAttribute('aria-expanded', open);
     $('more').setAttribute('aria-controls', line ? 'about' : 'live');
-    $('live').hidden = !(more && step === 'live');
+    $('live').hidden = !(more && step === 'live' && mode !== 'laptop');
     $('about').hidden = !(line && about);
     if (line && about) tellFile();
   }
@@ -608,6 +622,7 @@
     if (!t) return;
     const mine = job, match = mode === 'match';
     $('stop').hidden = $('more').hidden = true;
+    if (mode === 'laptop') return showLine(t);
     say('Working out your result.');
     const yours = await Pitch.analyse(t.x.slice(0, t.n));
     if (mine !== job) return;
@@ -630,6 +645,18 @@
     if (match) tellMatch(c, yours); else tellFree(c.yours);
     tellEyes(t);
     tellMore(yours);
+    look(0);
+  }
+
+  // The sound of the computer: the line stays to look back at, the sound itself is gone.
+  function showLine(t) {
+    t.x = null;
+    const semis = Float32Array.from(t.semis), db = Float32Array.from(semis, (_, i) => t.numbers.db[i] || -100);
+    if (!hasVoice({ semis })) { home(); say('No clear voice was heard in that sound.', true); return; }
+    result = { semis, shift: 0, seconds: semis.length * FRAME, eyes: null, loud: loudness(semis, db), late: 0, off: null };
+    graph.endFree(semis, result.seconds);
+    $('seek').max = result.seconds;
+    show('result');
     look(0);
   }
 
@@ -773,6 +800,7 @@
 
   $('use-voice').addEventListener('click', () => start('voice'));
   $('use-camera').addEventListener('click', () => start('camera'));
+  $('use-laptop').addEventListener('click', () => start('laptop'));
   $('open-past').addEventListener('click', showPast);
   $('past-clear').addEventListener('click', () => {
     if (!confirm('Delete your whole practice history?')) return;

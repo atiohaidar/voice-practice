@@ -5,8 +5,9 @@
   class Mic {
     // onSound(Float32Array) is called about 50 times a second.
     // With camera, `stream` also holds the picture. If only the camera fails, the voice still opens.
-    // onEnd() is called when the microphone is taken away, for example unplugged.
-    async open(onSound, camera, onEnd) {
+    // With laptop, it listens to another tab (or the whole computer) instead of the microphone.
+    // onEnd() is called when the sound is taken away, for example the microphone is unplugged.
+    async open(onSound, camera, onEnd, laptop) {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('no-mic');
       // Made first, while the tap still counts, because phones only start sound from a tap.
       const Context = window.AudioContext || window.webkitAudioContext;
@@ -16,7 +17,8 @@
         // Phone "improvements" change loudness and cut long notes, so they are switched off.
         const audio = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
         const video = { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } };
-        try {
+        if (laptop) this.stream = await this.share(audio);
+        else try {
           this.stream = await navigator.mediaDevices.getUserMedia(camera ? { audio, video } : { audio });
           this.camera = !!camera;
         } catch (error) {
@@ -58,6 +60,25 @@
         this.close();
         throw error;
       }
+    }
+
+    // The browser asks what to share. It always wants a picture too, so that is tiny and never shown or read.
+    async share(audio) {
+      const ask = { audio: { ...audio, suppressLocalAudioPlayback: false }, video: { displaySurface: 'browser', width: { max: 160 }, frameRate: { max: 1 } }, systemAudio: 'include', selfBrowserSurface: 'exclude' };
+      if (window.CaptureController) {
+        ask.controller = new CaptureController();
+        try { ask.controller.setFocusBehavior('no-focus-change'); } catch (_) { /* then the browser goes to the other tab */ }
+      }
+      const stream = await navigator.mediaDevices.getDisplayMedia(ask);
+      if (stream.getAudioTracks().length) return stream;
+      stream.getTracks().forEach(t => t.stop());
+      throw new Error('no-sound');
+    }
+
+    // Only Chrome, Edge and their relatives on a computer can share sound. They are also the ones that know this setting.
+    static get canShare() {
+      const m = navigator.mediaDevices;
+      return !!(m && m.getDisplayMedia && m.getSupportedConstraints().suppressLocalAudioPlayback);
     }
 
     resampler(onSound) {
