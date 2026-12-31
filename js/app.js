@@ -104,7 +104,6 @@
       if (mine !== job) return;
       if (!hasVoice(a)) throw new Error('no-voice');
       original = trim(a);
-      original.sound = sound;
       original.loud = loudness(original.semis, original.db);
       if (audio.src) URL.revokeObjectURL(audio.src);
       audio.src = URL.createObjectURL(file);
@@ -517,7 +516,7 @@
     }
     c.yours = t.numbers.read(t.semis) || Pitch.describe(yours);     // the same numbers as in More info
     const eyes = t.eyes && t.eyes.spans.length ? t.eyes.spans : null;
-    result = { semis: yours.semis, shift: match ? c.shift : 0, seconds: match ? aim.seconds : yours.seconds, eyes, loud: loudness(yours.semis, yours.db), sound: t.x.slice(0, t.n) };
+    result = { semis: yours.semis, shift: match ? c.shift : 0, seconds: match ? aim.seconds : yours.seconds, eyes, loud: loudness(yours.semis, yours.db) };
     if (!match) graph.endFree(yours.semis, yours.seconds);
     $('seek').max = result.seconds;
     show('result');
@@ -591,7 +590,6 @@
     $('breath-word').textContent = !breath ? 'Not enough sound' : breath.drop > 9 ? 'Fades at the end' : 'Strong to the end';
     $('breath-more').textContent = breath ? 'Longest phrase ' + breath.longest.toFixed(1) + ' s. A guess from how loud your phrases end.'
       : 'Speak or sing a longer phrase to see this.';
-    Words.reset();
   }
 
   function tellType(yours) {
@@ -673,10 +671,6 @@
   $('part-from').addEventListener('input', e => movePart('from', Number(e.target.value)));
   $('part-to').addEventListener('input', e => movePart('to', Number(e.target.value)));
   for (const r of document.getElementsByName('rate')) r.addEventListener('change', () => { part.rate = Number(r.value); audio.playbackRate = part.rate; });
-  Words.setUp(() => result && {
-    yours: result.sound,
-    original: mode === 'match' ? original.sound.subarray(Math.floor((original.skip + part.from) * Pitch.RATE), Math.ceil((original.skip + part.to) * Pitch.RATE)) : null,
-  });
   $('file').addEventListener('change', e => { openFile(e.target.files[0]); e.target.value = ''; });
   $('play').addEventListener('click', play);
   $('match').addEventListener('click', () => start(mode));

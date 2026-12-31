@@ -197,7 +197,6 @@ progress { width: 200px; max-width: 60%; height: 6px; accent-color: var(--yours)
 .link { padding: 6px 4px; border: 0; background: none; color: var(--muted); font: 400 14px/1.5 Inter, system-ui, sans-serif; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .begin { gap: 12px; }
 .begin-more { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 18px; }
-.small-button { min-height: 44px; padding: 0 18px; font-size: 15px; }
 
 /* One part of the uploaded voice */
 .part { display: grid; grid-template-columns: 92px minmax(0, 1fr); align-items: center; gap: 4px 12px; margin-top: 12px; color: var(--text); font-size: 14px; }
@@ -243,8 +242,6 @@ dd span { display: block; color: var(--muted); font-size: 14px; line-height: 1.5
 #deeper { grid-column: 1 / -1; }
 #deeper summary { padding: 10px 0; color: var(--text); font: 700 15px/1.6 Nunito, system-ui, sans-serif; cursor: pointer; }
 #deeper .facts { padding-top: 6px; }
-.heard { margin: 6px 0; color: var(--text); }
-.words-start { margin-top: 10px; }
 
 /* Voice type and history */
 .type, .past { margin-top: 20px; }
