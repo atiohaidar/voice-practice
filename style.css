@@ -11,6 +11,9 @@
   --yours: #2E5A4C;
   --off: #96620A;
   --loud: #7A6FE6;
+  --up: #6C9FDC; --up-word: #2A66AE;
+  --down: #DB8099; --down-word: #AD3459;
+  --wavy: #AE88D8; --wavy-word: #7443AE;
   --strong: #292925;
   --on-strong: #F4F4F0;
 }
@@ -27,6 +30,9 @@
     --yours: #8FBFAE;
     --off: #E0AE55;
     --loud: #8579F2;
+    --up: #4F83C2; --up-word: #8DBBEE;
+    --down: #B85F7A; --down-word: #EFA0B4;
+    --wavy: #8C66B8; --wavy-word: #C9A9EC;
     --strong: #E6E4DC;
     --on-strong: #1A1B19;
   }

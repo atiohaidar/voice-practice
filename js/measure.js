@@ -41,6 +41,129 @@
     return moves.length > 3 ? 'Goes up and down several times.' : 'Goes ' + moves.join(', then ') + '.';
   }
 
+  /*
+    What the voice does, in words: a list of { from, to, word } in frames, with the word 'hold', 'up',
+    'down' or 'wavy'.
+    Up, down and hold: the line is cut into as few straight pieces as still follow it. A piece that
+    changes by less than 1.5 semitones is a hold.
+    Wavy: up and down at least 5 times in a row on one long sound. Speech also moves with every syllable,
+    but between syllables it gets softer, so a clear dip in the loudness ends the sound.
+  */
+  const EVERY = 2;                   // frames in a step
+  const BEND = 1.2;                  // how much closer a piece must follow the line to be worth it
+  function moves(semis, db) {
+    const out = [];
+    const waves = wavy(semis, db);
+    for (const [from, to] of voiced(semis, frames(0.2))) {
+      let at = from;
+      for (let [a, b] of waves.filter(w => w[0] >= from && w[1] <= to)) {
+        if (a - at < frames(0.16)) a = at;         // too little left for a word of its own
+        if (to - b < frames(0.16)) b = to;
+        straight(semis, at, a, out);
+        out.push({ from: a, to: b, word: 'wavy' });
+        at = b;
+      }
+      straight(semis, at, to, out);
+    }
+    // A hold too short to notice between two moves belongs to them.
+    for (let i = out.length - 2; i > 0; i--) {
+      const [a, b, c] = [out[i - 1], out[i], out[i + 1]], moving = v => v.word === 'up' || v.word === 'down';
+      if (b.word !== 'hold' || b.to - b.from > frames(0.25) || !moving(a) || !moving(c) || b.from - a.to > 1 || c.from - b.to > 1) continue;
+      if (a.word === c.word) { a.to = c.to; out.splice(i, 2); }
+      else { a.to = c.from = Math.round((b.from + b.to) / 2); out.splice(i, 1); }
+    }
+    return out;
+  }
+
+  // Stretches of voice. Gaps up to `gap` frames do not end one.
+  function voiced(semis, gap) {
+    const out = [];
+    let begin = -1, last = -1;
+    for (let i = 0; i <= semis.length; i++) {
+      const on = i < semis.length && semis[i] === semis[i];
+      if (on) { if (begin < 0) begin = i; last = i; }
+      else if (begin >= 0 && (i === semis.length || i - last > gap)) { out.push([begin, last + 1]); begin = -1; }
+    }
+    return out;
+  }
+
+  function straight(semis, from, to, out) {
+    if (to - from < frames(0.16)) return;
+    const t = [], y = [];
+    for (let i = from; i + EVERY <= to; i += EVERY) {
+      const v = semis.slice(i, i + EVERY).filter(s => s === s);
+      if (v.length) { t.push(i + EVERY / 2); y.push(v.reduce((a, b) => a + b, 0) / v.length); }
+    }
+    const n = y.length, longest = Math.round(frames(4) / EVERY), least = Math.round(frames(0.16) / EVERY);
+    if (n < least) return;
+    // Sums, so the best straight line through any piece takes one step to find.
+    const S = [0, 1, 2, 3, 4].map(() => new Float64Array(n + 1));
+    for (let i = 0; i < n; i++) [t[i] - from, y[i], (t[i] - from) ** 2, (t[i] - from) * y[i], y[i] ** 2].forEach((v, k) => { S[k][i + 1] = S[k][i] + v; });
+    const fit = (a, b) => {
+      const m = b - a, [st, sy, tt, ty, yy] = S.map(s => s[b] - s[a]);
+      const sxx = tt - st * st / m, sxy = ty - st * sy / m, slope = sxx > 0 ? sxy / sxx : 0;
+      return { slope, level: sy / m, miss: Math.max(0, yy - sy * sy / m - slope * sxy) };
+    };
+    const cost = new Float64Array(n + 1).fill(Infinity), back = new Int32Array(n + 1);
+    cost[0] = 0;
+    for (let b = least; b <= n; b++) for (let a = Math.max(0, b - longest); a <= b - least; a++) {
+      if (cost[a] === Infinity) continue;
+      const c = cost[a] + Math.min(fit(a, b).miss, 40) + BEND;
+      if (c < cost[b]) { cost[b] = c; back[b] = a; }
+    }
+    const pieces = [];
+    for (let b = n; b > 0; b = back[b]) pieces.unshift([back[b], b]);
+    for (const [a, b] of pieces) {
+      const { slope, level } = fit(a, b), change = slope * (t[b - 1] - t[a]), seconds = (t[b - 1] - t[a]) * Pitch.FRAME_SEC;
+      const word = Math.abs(change) < 1.5 || Math.abs(change) / seconds < 0.8 ? 'hold' : change > 0 ? 'up' : 'down';
+      let last = out[out.length - 1];
+      const near = last && last.to >= (a ? Math.round(t[a] - EVERY / 2) : from) - 1, step = near && last.word === 'hold' && word === 'hold' ? level - last.level : 0;
+      const begin = a ? Math.round(t[a] - EVERY / 2) : from, end = b < n ? Math.round(t[b] - EVERY / 2) : to;
+      if (Math.abs(step) >= 1.5) {                 // from one hold straight to another height
+        const side = Math.min(frames(0.12), Math.floor((last.to - last.from) / 3), Math.floor((end - begin) / 3));
+        last.to -= side;
+        out.push({ from: last.to, to: begin + side, word: step > 0 ? 'up' : 'down' });
+        out.push({ from: begin + side, to: end, word, level });
+      } else if (near && last.word === word) { last.to = end; last.level = level; }
+      else out.push({ from: begin, to: end, word, level });
+    }
+  }
+
+  function wavy(semis, db) {
+    const out = [];
+    for (const [from, to] of voiced(semis, 6)) {
+      if (to - from < frames(0.5)) continue;
+      const get = (list, i, r) => { let s = 0, n = 0; for (let k = Math.max(from, i - r); k <= Math.min(to - 1, i + r); k++) if (list[k] === list[k]) { s += list[k]; n++; } return s / n; };
+      const line = Array.from({ length: to - from }, (_, i) => get(semis, from + i, 1) - get(semis, from + i, 14));
+      // The tops and bottoms: every turn of at least 0.8 semitone.
+      const turns = [];
+      let hi = 0, lo = 0, way = 0;
+      for (let i = 0; i < line.length; i++) {
+        if (line[i] > line[hi]) hi = i;
+        if (line[i] < line[lo]) lo = i;
+        if (way >= 0 && line[hi] - line[i] >= 0.8) { turns.push(hi); way = -1; lo = i; }
+        else if (way <= 0 && line[i] - line[lo] >= 0.8) { turns.push(lo); way = 1; hi = i; }
+      }
+      const softer = (a, b) => { let low = Infinity; for (let i = a; i <= b; i++) low = Math.min(low, db[from + i]); return Math.min(Math.max(db[from + a], get(db, from + a, 3)), Math.max(db[from + b], get(db, from + b, 3))) - low; };
+      let begin = 0;
+      for (let k = 1; k <= turns.length; k++) {
+        const gap = k < turns.length ? (turns[k] - turns[k - 1]) * Pitch.FRAME_SEC : 9;
+        if (gap >= 0.05 && gap <= 0.45 && softer(turns[k - 1], turns[k]) < 5) continue;
+        if (k - begin >= 5) {
+          // A rise or fall next to the waves is not one of them: it takes clearly longer.
+          let a = begin, b = k - 1;
+          const steps = turns.slice(a + 1, k).map((t, n) => t - turns[a + n]), usual = Pitch.median(steps);
+          while (b - a > 3 && turns[a + 1] - turns[a] > 1.6 * usual) a++;
+          while (b - a > 3 && turns[b] - turns[b - 1] > 1.6 * usual) b--;
+          const swings = turns.slice(a + 1, b + 1).map((t, n) => Math.abs(line[t] - line[turns[a + n]]));
+          if (Pitch.median(swings) >= 1.2) out.push([from + turns[a], from + turns[b] + 1]);
+        }
+        begin = k;
+      }
+    }
+    return out;
+  }
+
   // The loudness evened out over about 0.2 s, for the hills under the line. `from` works out only the newest part.
   function evened(db, out = [], from = 0) {
     for (let i = Math.max(0, from); i < db.length; i++) {
@@ -118,9 +241,9 @@
   // Timing: how late each phrase starts, in seconds, and how long it lasts next to the original.
   // `about` is how late the whole take is, in frames, so each phrase is looked for in the right place.
   function timing(original, yours, about = 0) {
-    const mine = phrases(yours), late = [], length = [];
+    const mine = phrases(yours), theirs = phrases(original), late = [], length = [];
     let next = 0;
-    for (const [from, to] of phrases(original)) {
+    for (const [n, [from, to]] of theirs.entries()) {
       let best = -1;
       for (let k = next; k < mine.length; k++) {
         const gap = Math.abs(mine[k][0] - from - about);
@@ -129,9 +252,12 @@
       if (best < 0) continue;
       next = best + 1;
       late.push((mine[best][0] - from) * FRAME);
-      length.push((mine[best][1] - mine[best][0]) / (to - from));
+      // Two phrases heard as one, in a room that echoes, say nothing about how long you held them.
+      const joined = theirs[n + 1] && mine[best][1] > theirs[n + 1][0] + about + frames(0.1);
+      const split = mine[best + 1] && mine[best + 1][0] < to + about - frames(0.1);
+      if (!joined && !split) length.push((mine[best][1] - mine[best][0]) / (to - from));
     }
-    return late.length ? { late: Pitch.median(late), length: Pitch.median(length), count: late.length } : null;
+    return late.length ? { late: Pitch.median(late), length: length.length ? Pitch.median(length) : null, count: late.length } : null;
   }
 
   // Moments where one note is held for at least `least` seconds, as [from, to, height].
@@ -284,7 +410,7 @@
     return v.length < frames(1) ? null : { low: Pitch.percentile(v, 0.02), high: Pitch.percentile(v, 0.98) };
   }
 
-  const api = { phrases, tune, timing, longNotes, breath, range, offPath, standOut, sameStress, levels, evened, gain, shape };
+  const api = { phrases, tune, timing, longNotes, breath, range, offPath, standOut, sameStress, levels, evened, gain, shape, moves };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Measure = api;
 })(typeof self !== 'undefined' ? self : this);
