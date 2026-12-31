@@ -58,13 +58,15 @@
     }
 
     // `semis` is the original line, `seconds` its length, `frame` the seconds per point.
-    load(semis, seconds, frame) {
+    // `heights` keeps the scale of the whole recording when only a part is loaded.
+    load(semis, seconds, frame, heights) {
       this.semis = this.smooth(semis, 0, semis.length);
       this.tidy(this.semis);
       this.seconds = seconds;
       this.frame = frame;
       this.free = false;
-      [this.lo, this.hi] = this.range(this.semis);
+      [this.lo, this.hi] = heights || this.range(this.semis);
+      this.still = null;
       this.view = { at: 0 };
       this.picture = null;
     }
@@ -72,6 +74,7 @@
     // For speaking without an original: only your line, on an endless graph.
     loadFree(frame) {
       this.semis = [];
+      this.still = null;
       this.frame = frame;
       this.free = true;
       this.lo = this.hi = null;
@@ -188,9 +191,16 @@
     left(at) {
       if (this.free) return Math.max(0, at - this.visible * FREE_AT);
       if (this.whole) return 0;
+      if (this.still !== null) return Math.max(0, Math.min(this.seconds - this.visible, this.still));
       return Math.max(0, Math.min(this.seconds - this.visible, at - this.visible * NOW_AT));
     }
 
+    // Holds the view on a part that fits on the screen, so it stands still while the part plays.
+    hold(part) {
+      this.still = part && part[1] - part[0] < this.visible * 0.96 ? (part[0] + part[1] - this.visible) / 2 : null;
+    }
+
+    time(x) { return this.start + (x - LEFT) / this.inner * this.visible; }
     x(t) { return LEFT + (t - this.start) / this.visible * this.inner; }
     y(s) {
       const k = (s - this.lo) / (this.hi - this.lo);
@@ -364,6 +374,19 @@
       g.globalAlpha = 1;
     }
 
+    // The two ends of the part, to drag.
+    grips([from, to]) {
+      const g = this.ctx;
+      g.fillStyle = this.c.text;
+      for (const t of [from, to]) {
+        const x = Math.round(this.x(t));
+        g.fillRect(x - 1, 0, 2, this.h);
+        g.beginPath();
+        if (g.roundRect) g.roundRect(x - 5, 6, 10, 26, 5); else g.rect(x - 5, 6, 10, 26);
+        g.fill();
+      }
+    }
+
     dot(x, y, r, fill, ring) {
       const g = this.ctx;
       g.beginPath();
@@ -441,6 +464,7 @@
       view.yours  your line, view.shift moves it to the height of the original
       view.late   moves your line back by so many seconds, onto the part you were following
       view.off    for every point of your line, 1 when it is off the path
+      view.part   [from, to] in seconds, the rest is dimmed; view.grips draws its two ends
       view.marks  the parts of the path that stand out, view.weak says which of them yours missed
       view.hint   where to go: { up, much }
       view.loud   { db, top } of your line, for its thickness
@@ -461,6 +485,7 @@
       g.clip();
       this.levels();
       if (v.part && v.part[1] - v.part[0] < this.seconds - 0.05) this.dim(v.part);
+      if (v.grips) this.grips(v.part);
       if (v.eyes) this.eyes(v.eyes);
       if (this.how === 'below') {
         const o = this.semis.length ? v.loudOriginal : null, y = v.hills;
@@ -509,7 +534,7 @@
       g.textAlign = 'left';
       g.font = '14px Inter, system-ui, sans-serif';
       for (const [name, y] of this.places()) g.fillText(name, SIDE, y);
-      if (this.how === 'below') { g.font = '12px Inter, system-ui, sans-serif'; g.fillText('Loudness', SIDE, this.h - FOOT - this.hill / 2); }
+      if (this.how === 'below') { g.font = '11.5px Inter, system-ui, sans-serif'; g.fillText('Loudness', SIDE, this.h - FOOT - this.hill / 2); }
       g.font = '13px "IBM Plex Mono", ui-monospace, monospace';
       g.textAlign = 'right';
       g.fillText(this.free ? clock(v.at || 0) : (v.now || !this.whole ? clock(v.at || 0) + ' / ' : '') + clock(this.seconds), this.w - SIDE, this.h - 15);

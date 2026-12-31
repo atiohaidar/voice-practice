@@ -73,7 +73,7 @@
     if (!home && !past) graph.size();
     $('under').hidden = home || past;
     if (!home && !past) zoom(1);
-    say(home ? PRIVATE : '');
+    say(home ? PRIVATE : line ? (matchMedia('(pointer: coarse)').matches ? 'Hold, then drag on the graph to pick a part.' : 'Drag on the graph to pick a part.') : '');
   }
 
   function say(text, problem) {
@@ -115,17 +115,16 @@
       original = trim(a);
       original.loud = { ...loudness(original.semis, original.db), level: Measure.levels(original.semis, original.db), soft: Float32Array.from(Measure.evened(original.db)) };
       original.marks = Measure.standOut(original);
+      original.file = file;
       if (audio.src) URL.revokeObjectURL(audio.src);
       audio.src = URL.createObjectURL(file);
       $('file-name').textContent = file.name;
-      $('choose').textContent = 'Practise a part';
-      $('choose').setAttribute('aria-expanded', false);
       part = { from: 0, to: original.seconds, rate: 1 };
       choosing = about = false;
       setPart();
       setRate(1);
       backToLine();
-      say(cut ? 'This file is long, so only the first 10 minutes are used.' : '');
+      if (cut) say('This file is long, so only the first 10 minutes are used.');
     } catch (error) {
       if (mine !== job) return;
       show('home');
@@ -165,25 +164,44 @@
 
   // ---- Look at the original and listen to it ----
 
-  let choosing = false;              // is "Practise a part" open
+  let choosing = false;              // is a part picked
   let place = 0;                     // the moment shown, in seconds
 
   function backToLine() {
     mode = 'match';
     graph.load(original.semis, original.seconds, FRAME);
+    original.heights = [graph.lo, graph.hi];
     $('seek').max = original.seconds;
     show('line');
-    look(0);
+    look(part.from);
   }
 
-  // Fills in the sliders for the part.
+  // The part changed: its times and its ups and downs in words.
   function setPart() {
-    for (const id of ['part-from', 'part-to']) $(id).max = original.seconds.toFixed(1);
-    $('part-from').value = part.from;
-    $('part-to').value = part.to;
-    $('part-from-time').textContent = clock(part.from);
-    $('part-to-time').textContent = clock(part.to);
+    $('choose').textContent = choosing ? 'Use all of it' : 'Practise a part';
+    $('part').hidden = !(step === 'line' && choosing);
+    const a = Math.floor(part.from / FRAME), b = Math.ceil(part.to / FRAME), long = part.to - part.from;
+    const shape = choosing && long <= 5 && graph.semis && graph.semis.length === original.count ? Measure.shape(graph.semis.subarray(a, b)) : null;
+    $('part').textContent = choosing ? clock(part.from) + ' to ' + clock(part.to) + ', ' + long.toFixed(1) + ' seconds. ' + (shape || '') : '';
     if (about) tellFile();
+  }
+
+  const SHORTEST = 0.3;              // seconds
+  function pick(from, to) {
+    choosing = true;
+    part.from = Math.max(0, Math.min(from, original.seconds - SHORTEST));
+    part.to = Math.min(original.seconds, Math.max(to, part.from + SHORTEST));
+    setPart();
+  }
+
+  function unpick() {
+    if (!choosing) return;
+    pause();
+    choosing = false;
+    part.from = 0;
+    part.to = original.seconds;
+    graph.hold(null);
+    setPart();
   }
 
   // One button goes through the speeds. It is for listening and for matching, all of it or a part.
@@ -193,22 +211,13 @@
     audio.preservesPitch = audio.webkitPreservesPitch = true;       // slower, but not lower
     audio.defaultPlaybackRate = audio.playbackRate = rate;
     $('rate').textContent = 'Speed ' + rate + '×';
+    if (loop) { pause(); play(); }
   }
 
   // For the thickness of a line: how loud each moment is, and how loud the voice gets.
   const loudness = (semis, db) => ({ db, top: Pitch.percentile(Array.from(db).filter((_, i) => semis[i] === semis[i]), 0.95) });
 
   const clock = s => Math.floor(s / 60) + ':' + (s % 60).toFixed(1).padStart(4, '0');
-
-  function movePart(which, value) {
-    const least = Math.min(1, original.seconds);
-    if (which === 'from') part.from = Math.max(0, Math.min(value, part.to - least));
-    else part.to = Math.min(original.seconds, Math.max(value, part.from + least));
-    pause();
-    setPart();
-    look(which === 'from' ? part.from : part.to);
-    place = part.from;
-  }
 
   // Cuts the part out of the original and stretches it when it is slowed down.
   function cutPart() {
@@ -234,34 +243,81 @@
     place = Math.max(0, Math.min(seconds, t));
     $('seek').value = place;
     if (step === 'result') graph.draw({ at: place, yours: result.semis, shift: result.shift, late: result.late, marks: mode === 'match' ? aim.marks : null, weak: result.weak, off: result.off, eyes: result.eyes, loud: result.loud, hills: result.hills, loudOriginal: mode === 'match' ? aim.loud : null });
-    else graph.draw({ at: place, now: !audio.paused || place > 0, part: [part.from, part.to], marks: original.marks, loudOriginal: original.loud });
+    else graph.draw({ at: place, now: playing() || place > 0, part: [part.from, part.to], grips: choosing, marks: original.marks, loudOriginal: original.loud });
   }
 
+  /*
+    Two ways to play. The whole recording plays from the file. A part of up to 20 seconds is cut out and
+    slowed down here, because a file can't repeat half a second without a gap or a click.
+  */
+  let loop = null;                   // the part that repeats: { src, start, long }, or {} while it is made
+  let speaker = null;
+  const playing = () => !audio.paused || !!loop;
+
   function play() {
-    if (!audio.paused) return pause();
-    if (place < part.from || place > part.to - 0.1) place = part.from;
+    if (playing()) return pause();
+    const long = part.to - part.from;
+    if (place < part.from || place > part.to - Math.min(0.1, long / 5)) place = part.from;
+    $('play').textContent = 'Pause';
+    if (choosing && long <= 20) repeat(); else playFile();
+  }
+
+  function playFile() {
     audio.currentTime = original.skip + place;
-    audio.play().then(follow).catch(() => {
+    audio.play().then(follow).catch(error => {
+      if (error.name === 'AbortError') return;          // paused before it began
       pause();
       say('This file can’t be played in this browser, but you can still match it.', true);
     });
-    $('play').textContent = 'Pause';
+  }
+
+  async function repeat() {
+    const mine = loop = {};
+    if (!speaker) speaker = new (window.AudioContext || window.webkitAudioContext)();
+    speaker.resume();
+    if (!original.full) original.full = Stretch.read(original.file).catch(() => null);
+    const sound = await Promise.race([original.full, new Promise(r => setTimeout(() => r(null), 1500))]);
+    if (loop !== mine) return;
+    if (!sound) { loop = null; playFile(); return; }        // a long file may still be opening
+    const x = Stretch.cut(sound, original.skip + part.from, original.skip + part.to, part.rate);
+    const buffer = speaker.createBuffer(1, x.length, Stretch.RATE);
+    buffer.getChannelData(0).set(x);
+    mine.long = x.length / Stretch.RATE;
+    mine.src = speaker.createBufferSource();
+    mine.src.buffer = buffer;
+    mine.src.loop = true;
+    mine.src.connect(speaker.destination);
+    const into = Math.max(0, Math.min(mine.long - 0.01, (place - part.from) / part.rate)), at = speaker.currentTime + 0.02;
+    mine.src.start(at, into);
+    mine.start = at - into;
+    follow();
   }
 
   function pause() {
     audio.pause();
+    if (loop) {
+      if (loop.src) loop.src.stop();
+      loop = null;
+      speaker.suspend();
+    }
     $('play').textContent = 'Play';
   }
 
   function follow() {
-    if (audio.paused || step !== 'line') return;
-    const t = audio.currentTime - original.skip;
-    if (t >= part.to || audio.ended) {
-      if (!choosing) { pause(); look(part.from); return; }
-      audio.currentTime = original.skip + part.from;       // the part repeats until you press Pause
-      if (audio.ended) audio.play().catch(pause);
+    if (!playing() || step !== 'line') return;
+    if (loop) {
+      if (!loop.src) return;
+      const heard = Math.max(0, speaker.currentTime - (speaker.outputLatency || speaker.baseLatency || 0) - loop.start);
+      look(part.from + heard % loop.long * part.rate);
+    } else {
+      const t = audio.currentTime - original.skip;
+      if (t >= part.to || audio.ended) {
+        if (!choosing) { pause(); look(part.from); return; }
+        audio.currentTime = original.skip + part.from;       // the part repeats until you press Pause
+        if (audio.ended) audio.play().catch(pause);
+      }
+      look(t);
     }
-    look(t);
     requestAnimationFrame(follow);
   }
   audio.addEventListener('ended', () => {
@@ -274,6 +330,7 @@
 
   async function start(how) {
     if (take) return;
+    if (how === 'match' && part.to - part.from < 1) { say('This part is too short to match. Make it at least 1 second.', true); return; }
     mode = how;
     if (how === 'match') aim = cutPart();
     const match = how === 'match', camera = how === 'camera', laptop = how === 'laptop';
@@ -308,7 +365,7 @@
       return;
     }
 
-    if (match) graph.load(aim.semis, aim.seconds, FRAME);
+    if (match) graph.load(aim.semis, aim.seconds, FRAME, original.heights);
     else graph.loadFree(FRAME);
     show('live');
     clearNumbers();
@@ -837,25 +894,34 @@
     home();
   });
   $('choose').addEventListener('click', () => {
-    choosing = !choosing;
-    $('choose').setAttribute('aria-expanded', choosing);
-    $('choose').textContent = choosing ? 'Use all of it' : 'Practise a part';
-    if (!choosing) { pause(); part = { from: 0, to: original.seconds, rate: part.rate }; setPart(); }
-    $('part').hidden = !choosing;
-    look(part.from);
+    if (choosing) { unpick(); look(place); return; }
+    const from = place >= graph.start && place < graph.start + graph.visible * 0.8 ? place : graph.start + graph.visible / 3;
+    pause();
+    pick(from, from + Math.min(2, graph.visible / 3));
+    settle();
   });
-  $('part-from').addEventListener('input', e => movePart('from', Number(e.target.value)));
-  $('part-to').addEventListener('input', e => movePart('to', Number(e.target.value)));
+
+  // The part is picked: hold the view on it and play it.
+  function settle() {
+    graph.hold([part.from, part.to]);
+    look(part.from);
+    play();
+  }
   $('rate').addEventListener('click', () => setRate(RATES[(RATES.indexOf(part.rate) + 1) % RATES.length]));
-  $('file').addEventListener('change', e => { openFile(e.target.files[0]); e.target.value = ''; });
+  $('file').addEventListener('change', e => { openFile(e.target.files[0]); e.target.value = ''; e.target.blur(); });
   $('play').addEventListener('click', play);
   $('match').addEventListener('click', () => start(mode));
   $('stop').addEventListener('click', finish);
   $('more').addEventListener('click', toggleMore);
   $('home').addEventListener('click', home);
   function goTo(t) {
-    if (step === 'line' && !audio.paused) audio.currentTime = original.skip + Math.max(0, Math.min(original.seconds, t));
+    t = Math.max(0, Math.min(graph.seconds, t));
+    if (step === 'line' && choosing && (t < part.from || t > part.to)) unpick();
+    const was = !!loop;
+    if (was) pause();
+    else if (step === 'line' && !audio.paused) audio.currentTime = original.skip + t;
     look(t);
+    if (was) play();
   }
 
   // The small picture of the whole recording: press or drag on it. The slider in it is for the keyboard.
@@ -875,6 +941,7 @@
   }
   $('how').addEventListener('change', e => {
     setLoudness(e.target.value);
+    if (!tabbed) e.target.blur();                  // so Space plays again
     try { localStorage.setItem('loudness', graph.how); } catch (_) { /* private windows may not save */ }
   });
   try { setLoudness(localStorage.getItem('loudness')); } catch (_) { setLoudness('below'); }
@@ -885,12 +952,18 @@
     $('zoom-in').disabled = !open.closer;
     $('zoom-out').disabled = !open.wider;
     $('whole').hidden = !(step === 'line' || step === 'result') || graph.whole;
+    if (step === 'line' && choosing) graph.hold([part.from, part.to]);
     if (times !== 1) graph.draw();
   }
   $('zoom-in').addEventListener('click', () => zoom(1.5));
   $('zoom-out').addEventListener('click', () => zoom(1 / 1.5));
   $('graph').addEventListener('wheel', e => {
-    if (!e.ctrlKey) return;
+    if (!e.ctrlKey) {
+      if (Math.abs(e.deltaX) <= Math.abs(e.deltaY) || graph.whole || !(step === 'line' || step === 'result')) return;
+      e.preventDefault();                          // sideways on a trackpad: along the recording
+      if (!choosing || step !== 'line') { pause(); look(place + e.deltaX / graph.inner * graph.visible); }
+      return;
+    }
     e.preventDefault();
     zoom(Math.exp(-Math.max(-50, Math.min(50, e.deltaY)) / 150));
   }, { passive: false });
@@ -898,13 +971,71 @@
   let apart = 0;
   const between = () => { const [a, b] = [...fingers.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
 
-  // Swipe along a long recording.
-  let hold = null;
+  /*
+    On the graph:
+      mouse    drag to pick a part, click to go to a moment
+      finger   swipe to move along, hold and then drag to pick a part, tap to go to a moment
+      both     drag an end of the part to move it; press outside the part to use all of it again
+  */
+  let hand = null;                   // { x, now, touch, at, does: null, 'swipe', 'pick', 'from' or 'to', timer }
+  const across = e => e.clientX - $('graph').getBoundingClientRect().left;
+
+  function beginPick() {
+    hand.does = 'pick';
+    clearTimeout(hand.timer);
+    pause();
+    hand.first = graph.time(hand.x);
+    graph.still = graph.start;                     // the view stands still while you drag
+    dragPart();
+    if (hand.touch && navigator.vibrate) navigator.vibrate(15);
+  }
+
+  // Runs while you drag. Past the edge of the graph, the view moves along.
+  function dragPart() {
+    const h = hand;
+    if (!h || !h.does || h.does === 'swipe') return;
+    if (!graph.whole) {
+      const over = h.now < graph.x(graph.start) ? h.now - graph.x(graph.start) : Math.max(0, h.now - graph.x(graph.start + graph.visible));
+      if (over) graph.still = Math.max(0, Math.min(graph.seconds - graph.visible, graph.start + Math.max(-60, Math.min(60, over)) / 60 * graph.visible * 0.005));
+      if (over) graph.draw();
+    }
+    const t = Math.max(0, Math.min(original.seconds, graph.time(h.now)));
+    if (h.does === 'from') pick(Math.min(t, part.to - SHORTEST), part.to);
+    else if (h.does === 'to') pick(part.from, t);
+    else pick(Math.min(h.first, t), Math.max(h.first, t));
+    look(part.from);
+    h.frame = requestAnimationFrame(dragPart);
+  }
+
+  function letGo(done) {
+    const h = hand;
+    hand = null;
+    if (!h) return;
+    clearTimeout(h.timer);
+    cancelAnimationFrame(h.frame);
+    if (h.does && h.does !== 'swipe') settle();
+    else if (done && !h.does && (step === 'line' || !graph.whole)) goTo(graph.time(h.x));
+  }
+
   $('graph').addEventListener('pointerdown', e => {
+    if (e.button) return;
     fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (fingers.size === 2) { hold = null; apart = between(); }
-    if (fingers.size > 1) return;
-    if ((step === 'line' || step === 'result') && !graph.whole) { pause(); hold = { x: e.clientX, at: place }; }
+    if (fingers.size === 2) { letGo(false); apart = between(); }
+    if (fingers.size > 1 || !(step === 'line' || step === 'result')) return;
+    const touch = e.pointerType !== 'mouse', x = across(e);
+    hand = { x, now: x, y: e.clientY, touch, at: place, does: null };
+    if (step !== 'line') return;
+    if (choosing) {
+      const a = Math.abs(x - graph.x(part.from)), b = Math.abs(x - graph.x(part.to));
+      if (Math.min(a, b) <= (touch ? 22 : 8)) {
+        hand.does = b < a || (a === b && x > graph.x(part.to)) ? 'to' : 'from';
+        pause();
+        graph.still = graph.start;
+        dragPart();
+        return;
+      }
+    }
+    if (touch) hand.timer = setTimeout(beginPick, 350);
   });
   addEventListener('pointermove', e => {
     if (fingers.has(e.pointerId)) {
@@ -916,9 +1047,62 @@
         return;
       }
     }
-    if (hold && (step === 'line' || step === 'result')) look(hold.at - (e.clientX - hold.x) / graph.inner * graph.visible);
+    if (!hand) {
+      if (e.target === $('graph')) {
+        const x = across(e), end = step === 'line' && choosing && Math.min(Math.abs(x - graph.x(part.from)), Math.abs(x - graph.x(part.to))) <= 8;
+        $('graph').style.cursor = end ? 'ew-resize' : '';
+      }
+      return;
+    }
+    hand.now = across(e);
+    if (!hand.does && Math.abs(hand.now - hand.x) > (hand.touch ? 10 : 4)) {
+      if (hand.touch || step !== 'line') { hand.does = 'swipe'; clearTimeout(hand.timer); pause(); if (step === 'line' && choosing && !graph.whole) { hand.at = graph.start + graph.visible * 0.38; unpick(); } } else beginPick();
+    }
+    if (hand.does === 'swipe' && !graph.whole) look(hand.at - (hand.now - hand.x) / graph.inner * graph.visible);
   });
-  for (const end of ['pointerup', 'pointercancel']) addEventListener(end, e => { hold = null; fingers.delete(e.pointerId); });
+  for (const end of ['pointerup', 'pointercancel']) addEventListener(end, e => { if (!fingers.delete(e.pointerId)) return; letGo(end === 'pointerup'); });
+  // While a finger picks a part, the page must not scroll and no menu may open.
+  $('graph').addEventListener('touchmove', e => { if (hand && hand.does && hand.does !== 'swipe' && e.cancelable) e.preventDefault(); }, { passive: false });
+  $('graph').addEventListener('contextmenu', e => { if (hand) e.preventDefault(); });
+
+  /*
+    Keys. They work wherever the focus is, also right after a click on a button. Someone who walks through
+    the buttons with Tab can still press them with Space.
+  */
+  let tabbed = false;
+  addEventListener('pointerdown', () => { tabbed = false; }, true);
+  const own = e => {
+    const t = e.target;
+    if (e.ctrlKey || e.altKey || e.metaKey || !t.closest) return true;
+    if (t.closest('select, textarea, [contenteditable], input:not([type="range"])')) return true;
+    return e.key === ' ' && tabbed && !!t.closest('button, summary, label, a');
+  };
+  addEventListener('keydown', e => {
+    if (e.key === 'Tab') tabbed = true;
+    if (own(e)) return;
+    const line = step === 'line', key = e.key;
+    const step1 = e.shiftKey ? 0.5 : 3, to = d => {
+      if (line && choosing) return goTo(Math.max(part.from, Math.min(part.to - 0.02, place + d)));
+      goTo(place + d);
+    };
+    const doing = {
+      ' ': line ? play : step === 'live' ? finish : null,
+      ArrowLeft: line || (step === 'result' && !graph.whole) ? () => to(-step1) : null,
+      ArrowRight: line || (step === 'result' && !graph.whole) ? () => to(step1) : null,
+      s: line ? () => $('rate').click() : null,
+      '+': $('under').hidden ? null : () => zoom(1.5),
+      '-': $('under').hidden ? null : () => zoom(1 / 1.5),
+      '[': line ? () => { pause(); pick(place, choosing ? part.to : original.seconds); settle(); } : null,
+      ']': line ? () => { pause(); const end = place; pick(part.from, end); settle(); } : null,
+      Escape: line && choosing ? () => { unpick(); look(place); } : null,
+    }[key === '=' ? '+' : key === '_' ? '-' : key === 'S' ? 's' : key];
+    if (!doing) return;
+    e.preventDefault();
+    if (e.repeat && !key.startsWith('Arrow') && !'+=-_'.includes(key)) return;
+    doing();
+  }, true);
+  // Some browsers press the focused button when Space comes up.
+  addEventListener('keyup', e => { if (e.key === ' ' && !own(e) && (step === 'line' || step === 'live')) e.preventDefault(); }, true);
 
   // Drop a file anywhere on the page.
   addEventListener('dragover', e => { e.preventDefault(); $('stage').classList.add('over'); });
