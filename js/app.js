@@ -1,9 +1,8 @@
 /*
-  Four ways to practice:
+  Three ways to practice:
     voice    speak, and see your own line
     camera   the same, and it checks if you look at the camera
     match    upload a voice, then follow its line with yours, all of it or one part
-    range    sing your lowest and highest note, for a guess of your voice type
   The steps are: home, past, line (only for match), live, result.
 */
 (function () {
@@ -34,7 +33,7 @@
   function show(next) {
     step = next;
     const home = next === 'home', line = next === 'line', live = next === 'live', end = next === 'result';
-    const match = mode === 'match', camera = mode === 'camera', range = mode === 'range', past = next === 'past';
+    const match = mode === 'match', camera = mode === 'camera', past = next === 'past';
     $('app').dataset.step = next;
     $('app').dataset.mode = mode;
     $('begin').hidden = !home;
@@ -45,6 +44,9 @@
     $('legend').hidden = home || past;
     $('legend-original').hidden = !match;
     $('legend-yours').hidden = line || !(match || (camera && end));
+    $('legend-yours').textContent = match ? 'You, on the path' : 'Your voice';
+    $('legend-off').hidden = !match || line;
+    $('legend-strong').hidden = !match || !original || !original.marks.length;
     $('legend-looking').hidden = !(camera && end && result && result.eyes);
     $('play').hidden = !line;
     $('match').hidden = !(line || end);
@@ -58,14 +60,14 @@
     $('part').hidden = !(line && choosing);
     $('home').hidden = !(line || end || past);
     $('home').textContent = past ? 'Back' : 'Start over';
-    $('result').hidden = !end || range;
-    $('type').hidden = !end || !range;
+    $('result').hidden = !end;
     $('past').hidden = !past;
     $('open-past').hidden = !history().length;
     $('count').hidden = true;
     $('busy').hidden = true;
     if (!home && !past) graph.size();
-    $('seek').hidden = !(line || end) || graph.whole;
+    $('under').hidden = home || past;
+    if (!home && !past) zoom(1);
     say(home ? PRIVATE : '');
   }
 
@@ -87,6 +89,7 @@
     drop();
     pause();
     result = null;
+    graph.zoom = 1;
     show('home');
   }
 
@@ -101,11 +104,12 @@
     try {
       const { sound, cut } = await decode(file);
       if (mine !== job) return;
-      const a = await Pitch.analyse(sound, p => { if (mine === job) busy('Drawing the pitch line', p); });
+      const a = await Pitch.analyse(sound, p => { if (mine === job) busy('Drawing the path', p); });
       if (mine !== job) return;
       if (!hasVoice(a)) throw new Error('no-voice');
       original = trim(a);
       original.loud = loudness(original.semis, original.db);
+      original.marks = Measure.standOut(original);
       if (audio.src) URL.revokeObjectURL(audio.src);
       audio.src = URL.createObjectURL(file);
       $('file-name').textContent = file.name;
@@ -208,6 +212,7 @@
       fine: take(original.fine, 2), count, seconds: count * FRAME,
     };
     cut.loud = { db: cut.db, top: original.loud.top };
+    cut.marks = original.marks.filter(m => m >= a && m < a + length).map(m => Math.floor((m - a) / rate));
     return cut;
   }
 
@@ -215,8 +220,8 @@
     const seconds = step === 'result' ? result.seconds : original.seconds;
     place = Math.max(0, Math.min(seconds, t));
     $('seek').value = place;
-    if (step === 'result') graph.draw({ at: place, yours: result.semis, shift: result.shift, eyes: result.eyes, loud: result.loud, loudOriginal: mode === 'match' ? aim.loud : null });
-    else graph.draw({ at: place, now: !audio.paused || place > 0, part: [part.from, part.to], loudOriginal: original.loud });
+    if (step === 'result') graph.draw({ at: place, yours: result.semis, shift: result.shift, late: result.late, marks: mode === 'match' ? aim.marks : null, weak: result.weak, off: result.off, eyes: result.eyes, loud: result.loud, loudOriginal: mode === 'match' ? aim.loud : null });
+    else graph.draw({ at: place, now: !audio.paused || place > 0, part: [part.from, part.to], marks: original.marks, loudOriginal: original.loud });
   }
 
   function play() {
@@ -260,14 +265,14 @@
     if (how === 'match') aim = cutPart();
     const match = how === 'match', camera = how === 'camera';
     pause();
-    for (const id of ['match', 'use-voice', 'use-camera', 'use-range']) $(id).disabled = true;
+    for (const id of ['match', 'use-voice', 'use-camera']) $(id).disabled = true;
     say(camera ? 'Allow the camera and the microphone to start.' : 'Allow the microphone to start.');
     const mic = new Mic();
     const t = {
       mic, camera, limit: match ? aim.seconds + 1 : LONGEST,
       x: new Float32Array(Pitch.RATE * (match ? Math.ceil(aim.seconds + 2) : 30)), n: 0,
-      reader: new Pitch.LiveReader(), numbers: new Pitch.LiveNumbers(), semis: [],
-      gaps: [], shift: match ? null : 0, shown: 0, going: false, over: false, eyes: null, eyeProblem: '',
+      reader: new Pitch.LiveReader(), numbers: new Pitch.LiveNumbers(), semis: [], off: [], far: [], hint: null, hintAt: 0,
+      gaps: [], shift: match ? null : 0, shown: 0, late: 0, shownLate: 0, going: false, over: false, eyes: null, eyeProblem: '',
     };
     take = t;
     let problem = null;
@@ -275,7 +280,7 @@
     try {
       await mic.open(piece => hear(t, piece), camera, () => lost(t));
     } catch (error) { problem = error; }
-    for (const id of ['match', 'use-voice', 'use-camera', 'use-range']) $(id).disabled = false;
+    for (const id of ['match', 'use-voice', 'use-camera']) $(id).disabled = false;
     if (take !== t) return mic.close();
     if (problem) {
       take = null;
@@ -292,13 +297,13 @@
     else graph.loadFree(FRAME);
     show('live');
     clearNumbers();
-    graph.draw({ at: 0, now: match });
+    graph.draw({ at: 0, now: match, marks: match ? aim.marks : null });
     keepAwake(t);
     if (camera) await prepareEyes(t);
     if (take !== t) return;
     if (match || t.eyes) {
       if (camera) scrollTo(0, 0);      // the numbers and the picture are at the top, by the lens
-      if (match) say('Follow the line with your voice.');
+      if (match) say('Follow the path with your voice.');
       for (const n of ['3', '2', '1']) {
         $('count').hidden = false;
         $('count').textContent = n;
@@ -312,8 +317,7 @@
       $('count').hidden = true;
     }
     if (t.eyes) t.eyes.begin();
-    if (!match) say(t.eyeProblem || (how === 'range' ? 'Hold your lowest easy note, then go up step by step to your highest. Then press Stop.'
-      : 'Speak now. Your voice draws the line.'), !!t.eyeProblem);
+    if (!match) say(t.eyeProblem || 'Speak now. Your voice draws the line.', !!t.eyeProblem);
     t.going = true;
     paint(t);
     tick(t);
@@ -360,14 +364,63 @@
       if (mode !== 'match') continue;
       const o = aim.semis[i];
       if (s === s && o === o && o !== undefined) t.gaps.push(s - o);
-      if (s === s && (t.shift === null || i % 5 === 0)) t.shift = height(t, s);
+      if (t.shift === null ? s === s : i % 10 === 0) align(t, i);
+      guide(t, i);
     }
     if (t.n >= t.limit * Pitch.RATE) finish();
   }
 
-  // How far your voice sits above or below the original.
+  /*
+    How far your voice sits above the original (t.shift), and how late you are (t.late, in frames).
+    Everybody follows a little late, so both are looked for together: the pair where your last
+    12 seconds fit the path best.
+  */
+  function align(t, i) {
+    const from = Math.max(0, i - 600);
+    let best = null;
+    for (let late = 0; late <= 80; late += 4) {
+      const gaps = [];
+      for (let j = Math.max(from, late); j <= i; j += 3) {
+        const d = t.semis[j] - graph.semis[j - late];
+        if (d === d) gaps.push(d);
+      }
+      if (gaps.length < 20) continue;
+      const middle = Pitch.median(gaps);
+      let off = 0.004 * late;                    // when it makes no difference, take the least late
+      for (const d of gaps) off += Math.min(4, Math.abs(d - middle)) / gaps.length;
+      if (!best || off < best.off) best = { off, middle, late };
+    }
+    if (best) { t.shift = best.middle; t.late = best.late; t.sure = true; }
+    else if (!t.sure && t.semis[i] === t.semis[i]) t.shift = height(t, t.semis[i]);
+  }
+
+  /*
+    Is your voice on the path? `t.off` colours the line. The hint looks at your last 0.6 s together, because
+    speech moves too fast to follow every bit, and it stays for at least 0.8 s, so it is calm.
+  */
+  function guide(t, i) {
+    const near = t.semis.slice(Math.max(0, i - 6), i + 1).filter(s => s === s);
+    const was = t.off[i - 1] || 0;
+    let off = was, far = NaN;
+    if (t.sure && near.length >= 3 && t.semis[i] === t.semis[i]) {
+      const mine = Pitch.median(near) - t.shift, at = i - 3 - t.late;       // `near` is about 3 frames old
+      for (let k = Math.max(0, at - 7); k <= at + 7 && k < aim.count; k++) {
+        const d = graph.semis[k] - mine;
+        if (d === d && !(Math.abs(d) >= Math.abs(far))) far = d;
+      }
+      off = far !== far ? was : Math.abs(far) < (was ? 1 : 1.5) ? 0 : 1;
+    }
+    t.off[i] = off;
+    t.far.push(far);
+    const last = t.far.slice(-30).filter(v => v === v), way = last.length >= 12 ? Pitch.median(last) : 0;
+    const want = Math.abs(way) < (t.hint ? 1 : 1.5) ? null : { up: way > 0, much: Math.abs(way) > 4 };
+    const other = !want !== !t.hint || (want && want.up !== t.hint.up);
+    if (other && i - t.hintAt >= 40) { t.hint = want; t.hintAt = i; }
+  }
+
+  // Before that is known: your voice so far, next to the path at the same moment.
   function height(t, s) {
-    if (t.gaps.length) return Pitch.median(t.gaps.length > 600 ? t.gaps.slice(-600) : t.gaps);
+    if (t.gaps.length) return Pitch.median(t.gaps);
     if (t.middle === undefined) t.middle = Pitch.median(aim.semis.filter(v => v === v));
     return s - t.middle;
   }
@@ -377,6 +430,7 @@
     if (t.shift !== null) {
       if (!t.settled) { t.shown = t.shift; t.settled = true; }
       t.shown += (t.shift - t.shown) * 0.12;
+      t.shownLate += (t.late * FRAME - t.shownLate) * 0.05;
     }
     t.frames = (t.frames || 0) + 1;
     if (t.frames % 30 === 1 || !t.loud) {
@@ -385,7 +439,7 @@
       t.loud = { db: t.numbers.db, top: top === top ? (t.loud && t.loud.top === t.loud.top ? t.loud.top + (top - t.loud.top) * 0.3 : top) : NaN };
     }
     if (graph.free && t.frames % 6 === 0) graph.follow(t.semis.slice(-1500));
-    graph.draw({ at: Math.min(t.limit, t.n / Pitch.RATE, mode === 'match' ? aim.seconds : Infinity), now: true, yours: t.semis, shift: t.shown,
+    graph.draw({ at: Math.min(t.limit, t.n / Pitch.RATE, mode === 'match' ? aim.seconds : Infinity), now: true, yours: t.semis, shift: t.shown, late: t.shownLate, marks: mode === 'match' ? aim.marks : null, off: mode === 'match' ? t.off : null, hint: mode === 'match' ? t.hint : null,
       loud: t.loud.top === t.loud.top ? t.loud : null, loudOriginal: mode === 'match' ? aim.loud : null });
     requestAnimationFrame(() => paint(t));
   }
@@ -461,12 +515,12 @@
     const rows = [
       ['Loudness', decibel(d.loudness), '0 dB is the loudest a file can hold.'],
       d.speed.count < 4 ? ['Speed', 'Not enough sound', '']
-        : ['Speed', d.speed.perSecond.toFixed(1) + ' beats a second', 'At normal speed. A rough estimate from the sound, not from words.'],
+        : ['Speed', d.speed.perSecond.toFixed(1) + ' syllables a second', 'At normal speed. A rough estimate from the sound, not from words.'],
       ['Pauses', pauseWord(p), pauseMore(p)],
-      ['Range', range ? Measure.note(range.low) + ' to ' + Measure.note(range.high) : 'Not measured',
-        range ? 'The lowest and highest note that is held for a moment.' : 'No notes are held long enough to tell.'],
-      ['Long notes', holdWord(long), long ? holdMore(long) : 'No note is held for most of a second.'],
-      ['Vibrato', vibratoWord(long), vibratoMore(long)],
+      ['Range', !range ? 'Not measured' : range.high - range.low < 7 ? 'Narrow' : range.high - range.low < 14 ? 'Medium' : 'Wide',
+        range ? 'Mostly from ' + hertz(range.low) + ' to ' + hertz(range.high) + ' Hz. A bigger number is a higher voice.' : 'Not enough voice to tell.'],
+      ['Long sounds', holdWord(long), long ? holdMore(long) : 'No sound is held for most of a second.'],
+      ['Vibration', vibratoWord(long), vibratoMore(long)],
       ['Breath', breathWord(breath), breath ? breathMore(breath) : 'No phrase is long enough to tell.'],
     ];
     $('about-facts').replaceChildren(...rows.map(([name, word, text]) => {
@@ -558,24 +612,34 @@
     }
     c.yours = t.numbers.read(t.semis) || Pitch.describe(yours);     // the same numbers as in More info
     const eyes = t.eyes && t.eyes.spans.length ? t.eyes.spans : null;
-    result = { semis: yours.semis, shift: match ? c.shift : 0, seconds: match ? aim.seconds : yours.seconds, eyes, loud: loudness(yours.semis, yours.db) };
+    result = { semis: yours.semis, shift: match ? c.shift : 0, seconds: match ? aim.seconds : yours.seconds, eyes, loud: loudness(yours.semis, yours.db),
+      late: match ? c.late * FRAME : 0, off: match ? Measure.offPath(aim.semis, yours.semis, c.shift, c.pairs) : null };
     if (!match) graph.endFree(yours.semis, yours.seconds);
     $('seek').max = result.seconds;
     show('result');
-    if (mode === 'range') tellType(yours);
-    else {
-      if (match) tellMatch(c, yours); else tellFree(c.yours);
-      tellEyes(t);
-      tellMore(yours);
-    }
+    if (match) tellMatch(c, yours); else tellFree(c.yours);
+    tellEyes(t);
+    tellMore(yours);
     look(0);
   }
 
+  // Which strong parts of the original were weak in yours.
+  function tellStrong(c, yours) {
+    const same = Measure.sameStress(aim.marks, yours, c.pairs), heard = same.filter(v => v !== null).length;
+    const weak = aim.marks.filter((_, k) => same[k] === false);
+    result.weak = same.map(v => v === false);
+    $('strong-word').textContent = !aim.marks.length ? 'None' : !heard ? 'Not measured' : heard - weak.length + ' of ' + heard;
+    $('strong-more').textContent = !aim.marks.length ? 'Nothing stands out clearly in the original.'
+      : (weak.length ? 'Yours was weaker at ' + weak.slice(0, 5).map(m => clock(m * FRAME)).join(', ') + (weak.length > 5 ? ' and more' : '') + '. ' : '')
+        + 'An estimate of the parts that are louder, longer or higher than the rest.';
+  }
+
   function tellMatch(c, yours) {
+    tellStrong(c, yours);
     const tune = Measure.tune(aim.semis, yours.semis, c.shift, c.pairs), time = Measure.timing(aim.semis, yours.semis, c.late);
     remember(c.score, tune);
-    $('tune-word').textContent = tune === null ? 'Not measured' : Math.round(tune * 100) + '% on the note';
-    $('tune-more').textContent = 'Less than one semitone off. A higher or lower voice is fine.';
+    $('tune-word').textContent = tune === null ? 'Not measured' : Math.round(tune * 100) + '% on the path';
+    $('tune-more').textContent = 'How much of the original you followed closely. A higher or lower voice is fine.';
     if (!time) { $('time-word').textContent = 'Not measured'; $('time-more').textContent = ''; } else {
       const late = time.late, by = Math.abs(late).toFixed(1) + ' s', long = Math.round((time.length - 1) * 100);
       $('time-word').textContent = Math.abs(late) < 0.25 ? 'On time' : late > 0 ? by + ' late' : by + ' early';
@@ -597,7 +661,7 @@
       const k = you.speed.perSecond / them.speed.perSecond;
       $('speed-word').textContent = k > 1.45 ? 'Faster' : k > 1.2 ? 'A bit fast' : k < 0.65 ? 'Slower' : k < 0.83 ? 'A bit slow' : 'Close';
       $('speed-more').textContent = 'You ' + you.speed.perSecond.toFixed(1) + ', original ' + them.speed.perSecond.toFixed(1)
-        + ' beats a second. A rough estimate from the sound, not from words.';
+        + ' syllables a second. A rough estimate from the sound, not from words.';
     }
 
     const p = you.pauses, q = them.pauses, extra = p.count - q.count;
@@ -613,7 +677,7 @@
     $('loud-more').textContent = '0 dB is the loudest this microphone can take.';
     if (you.speed.count < 4) notEnough();
     else {
-      $('speed-word').textContent = you.speed.perSecond.toFixed(1) + ' beats a second';
+      $('speed-word').textContent = you.speed.perSecond.toFixed(1) + ' syllables a second';
       $('speed-more').textContent = 'A rough estimate from the sound, not from words.';
     }
     const p = you.pauses;
@@ -625,28 +689,21 @@
   const pauseWord = p => (p.count === 0 ? 'None' : p.count + (p.count === 1 ? ' pause' : ' pauses'));
   const pauseMore = p => (p.count ? p.seconds.toFixed(1) + ' seconds in total.' : 'No silence longer than a third of a second.');
   const holdWord = long => (!long ? 'None' : long.wobble < 20 ? 'Steady' : long.wobble < 28 ? 'A little shaky' : 'Shaky');
-  const holdMore = long => long.count + (long.count === 1 ? ' held note' : ' held notes') + ', drifting about ' + Math.round(long.wobble) + '% of a semitone.';
+  const hertz = s => Math.round(55 * 2 ** (s / 12));
+  const holdMore = long => long.count + (long.count === 1 ? ' long sound' : ' long sounds') + (long.wobble < 20 ? ', staying at the same height.' : long.wobble < 28 ? ', drifting up or down a little.' : ', drifting up or down.');
   const vibratoWord = long => (!long ? 'Not measured' : long.vibrato ? 'Yes' : 'None heard');
-  const vibratoMore = long => (long && long.vibrato ? 'About ' + Math.round(long.vibrato.rate) + ' swings a second.' : 'An even, fast swing on held notes. Speech does not need it.');
+  const vibratoMore = long => (long && long.vibrato ? 'About ' + Math.round(long.vibrato.rate) + ' swings a second.' : 'An even, fast swing on long sounds. Speech does not need it.');
   const breathWord = b => (!b ? 'Not enough sound' : b.drop > 9 ? 'Fades at the end' : 'Strong to the end');
   const breathMore = b => 'Longest phrase ' + b.longest.toFixed(1) + ' s. A guess from how loud the phrases end.';
 
   function tellMore(yours) {
     const long = Measure.longNotes(yours.raw), breath = Measure.breath(yours.semis, yours.db);
     $('hold-word').textContent = holdWord(long);
-    $('hold-more').textContent = long ? holdMore(long) : 'Hold one note for a second to see how steady it is.';
+    $('hold-more').textContent = long ? holdMore(long) : 'Hold one sound for a second to see how steady it is.';
     $('vib-word').textContent = vibratoWord(long);
     $('vib-more').textContent = vibratoMore(long);
     $('breath-word').textContent = breathWord(breath);
-    $('breath-more').textContent = breath ? breathMore(breath) : 'Speak or sing a longer phrase to see this.';
-  }
-
-  function tellType(yours) {
-    const v = Measure.voiceType(yours.raw);
-    $('type-word').textContent = !v ? 'No held note was heard' : !v.type ? 'Not wide enough for a guess'
-      : (v.near ? 'Between ' + v.type.toLowerCase() + ' and ' + v.near.toLowerCase() : 'Closest to ' + v.type.toLowerCase());
-    $('type-more').textContent = !v ? 'Hold each note for about a second.'
-      : 'From ' + Measure.note(v.low) + ' to ' + Measure.note(v.high) + '.' + (v.type ? '' : ' Go lower and higher, as far as it stays easy.');
+    $('breath-more').textContent = breath ? breathMore(breath) : 'Speak a longer phrase to see this.';
   }
 
   // ---- Practice history, only in this browser ----
@@ -702,7 +759,6 @@
 
   $('use-voice').addEventListener('click', () => start('voice'));
   $('use-camera').addEventListener('click', () => start('camera'));
-  $('use-range').addEventListener('click', () => start('range'));
   $('open-past').addEventListener('click', showPast);
   $('past-clear').addEventListener('click', () => {
     if (!confirm('Delete your whole practice history?')) return;
@@ -732,15 +788,46 @@
     look(t);
   });
 
+  // Zoom: the buttons, two fingers, or Ctrl and the mouse wheel.
+  function zoom(times) {
+    const open = graph.zoomBy(times);
+    $('zoom-in').disabled = !open.closer;
+    $('zoom-out').disabled = !open.wider;
+    $('seek').hidden = !(step === 'line' || step === 'result') || graph.whole;
+    if (times !== 1) graph.draw();
+  }
+  $('zoom-in').addEventListener('click', () => zoom(1.5));
+  $('zoom-out').addEventListener('click', () => zoom(1 / 1.5));
+  $('graph').addEventListener('wheel', e => {
+    if (!e.ctrlKey) return;
+    e.preventDefault();
+    zoom(Math.exp(-Math.max(-50, Math.min(50, e.deltaY)) / 150));
+  }, { passive: false });
+  const fingers = new Map();
+  let apart = 0;
+  const between = () => { const [a, b] = [...fingers.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+
   // Swipe along a long recording.
   let hold = null;
   $('graph').addEventListener('pointerdown', e => {
+    fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (fingers.size === 2) { hold = null; apart = between(); }
+    if (fingers.size > 1) return;
     if ((step === 'line' || step === 'result') && !graph.whole) { pause(); hold = { x: e.clientX, at: place }; }
   });
   addEventListener('pointermove', e => {
+    if (fingers.has(e.pointerId)) {
+      fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (fingers.size === 2) {
+        const now = between();
+        if (apart > 0 && now > 0) zoom(now / apart);
+        apart = now;
+        return;
+      }
+    }
     if (hold && (step === 'line' || step === 'result')) look(hold.at - (e.clientX - hold.x) / graph.inner * graph.visible);
   });
-  for (const end of ['pointerup', 'pointercancel']) addEventListener(end, () => { hold = null; });
+  for (const end of ['pointerup', 'pointercancel']) addEventListener(end, e => { hold = null; fingers.delete(e.pointerId); });
 
   // Drop a file anywhere on the page.
   addEventListener('dragover', e => { e.preventDefault(); $('stage').classList.add('over'); });
@@ -751,7 +838,7 @@
     if (!take && e.dataTransfer.files[0]) openFile(e.dataTransfer.files[0]);
   });
 
-  addEventListener('resize', () => { if (step === 'line' || step === 'result') $('seek').hidden = graph.whole; });
+  addEventListener('resize', () => { if (step !== 'home' && step !== 'past') zoom(1); });
   addEventListener('pagehide', () => { if (take) giveUp(); });
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => graph.draw());
   show('home');

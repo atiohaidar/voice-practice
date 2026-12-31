@@ -6,26 +6,25 @@ Not tested yet: a real microphone, a real camera, and Chrome on an Android phone
 | Part | Test | Result |
 |---|---|---|
 | Pitch line, exact tones | Made-up tones D2 to C6: steady, vibrato and gliding, dull and bright | 0% wrong, 0% missed |
-| Pitch line, speech | 280 recordings, 20 speakers, none used for tuning (PTDB-TUG) | More than 1 semitone off: 0.1 to 0.2% (men), 0.6 to 3.6% (women). Typical error 0.05 semitone. Voice found: 82 to 85% (men), 90 to 94% (women) |
+| Pitch line, speech | 440 recordings in two rounds, 20 speakers, none used for tuning (PTDB-TUG) | More than 1 semitone off: 0.1 to 0.7% (men), 0.6 to 5.4% (women). Typical error 0.05 semitone. Voice found: 80 to 85% (men), 88 to 94% (women) |
 | No voice in the room | Made-up fan, hiss and mains hum, quiet to loud | Nothing drawn |
-| Pitch line, singing | 13 recordings not used for tuning (vocadito) | More than 1 semitone off: 0.6% |
+| Pitch line, singing | 40 recordings (vocadito) | More than 1 semitone off: 0.3 to 0.5%. Voice found: 99% |
 | Match score, singing | The same song by other singers, or another song (VocalSet) | Middle score 89 or 0, in the right order 96% of the time |
 | Match score, speech | 45 Indonesian recordings (FLEURS) with made-up imitations | Good 97, fair 86, flat voice 0, another sentence 19 |
 | Match score, speech | The same sentence by people who were not imitating (PTDB-TUG) | Only 58% in the right order, close to guessing |
-| Vibrato | Songs sung with and without it (VocalSet) | Found in 96%, wrongly found in 3%. On scales 84% and 15% |
+| Vibrato | Songs sung with and without it (VocalSet) | Found in 97%, wrongly found in 3%. On scales 91% and 15% |
 | Long notes | Long straight notes by professionals (VocalSet) | At least 9 in 10 called steady. No recordings labelled "shaky" were found |
+| Colour and hints while matching | 4 real recordings copied in a higher voice, 0 to 1 s late (FLEURS) | 0 to 2% wrongly shown as off the path, no wrong hints. With 1.5 s made too high, "Lower" came up in both tests |
+| Strong parts, stressed words | 326 English sentences with labelled emphasis, one speaker (EMNS) | Not reliable: a mark is on an emphasised word 43% of the time, by chance 29%. Even with 16 properties of the sound, the surest marks reached about 50% |
+| Strong parts, yours next to the original | 160 of the same sentences, copied in another voice, room and loudness | Wrongly called weaker: 2%. Made weaker on purpose: noticed in 86% |
 | Timing | One recording, moved by 0 to 1.3 s | Exact in the calculation. In the browser about 0.2 s off |
-| Voice type | 20 singers, standard scales only (VocalSet) | Not proven: they did not sing their lowest and highest notes |
 | Breath, speed | | Not proven: no recordings with known answers |
 | Eye contact | Photos of 56 people | 10 degrees below the camera still counts as eye contact for 25% |
 
-The results for real singing and vibrato are from before the last change to the pitch reader. They could not be repeated, because
-the download site refused more requests.
+In the last round, 158 moments of women's speech differed from the reference. In 93 of them the sound itself fits our answer better,
+in 32 both fit equally, and in 33 the reference fits better. Many are creaky voices at the end of a sentence. No pitch reader gets 100%.
 
-Most of what is left for women (154 of 190 wrong moments) is where the reference is under 120 Hz: a creaky voice at the end of a
-sentence, where two answers an octave apart both fit the sound, or a reference that looks broken. No pitch reader gets 100% there.
-
-The limit for vibrato and the rules of the score were chosen while looking at these recordings, so expect real results to be a little worse.
+The limits for vibrato and speed, and the rules of the score were chosen while looking at these recordings, so expect real results to be a little worse.
 
 ## Recordings used
 
@@ -33,5 +32,6 @@ The limit for vibrato and the rules of the score were chosen while looking at th
 - vocadito, https://zenodo.org/records/5578807, CC BY 4.0
 - PTDB-TUG, https://www.spsc.tugraz.at, ODbL 1.0 and DbCL 1.0
 - FLEURS, https://huggingface.co/datasets/google/fleurs, CC BY 4.0
+- EMNS, https://www.openslr.org/136, Apache 2.0
 - FDA evaluation database, University of Edinburgh. It names no license. Used to choose one number in the pitch reader.
 - Columbia Gaze, non-commercial use only. Used to measure the eye check.
