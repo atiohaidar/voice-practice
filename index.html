@@ -6,14 +6,14 @@
   <!-- The page may only load its own files with script, so sound and picture can't be sent out. -->
   <meta http-equiv="Content-Security-Policy" content="connect-src 'self' blob: data:">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Speak and see your voice as a live pitch line, or upload a voice and match it.">
+  <meta name="description" content="Speak and see your voice as a live line, or upload a voice and match it.">
   <meta name="theme-color" content="#F4F4F0" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#1A1B19" media="(prefers-color-scheme: dark)">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500&family=Nunito:wght@700;800&display=swap">
-  <link rel="stylesheet" href="style.css?v=8">
+  <link rel="stylesheet" href="style.css?v=9">
 </head>
 <body>
   <main id="app" data-step="upload">
@@ -29,8 +29,8 @@
     </section>
 
     <!-- The graph keeps its place in every step. -->
-    <section class="stage" id="stage" aria-label="Pitch graph">
-      <canvas id="graph" role="img" aria-label="Pitch line" hidden></canvas>
+    <section class="stage" id="stage" aria-label="Voice graph">
+      <canvas id="graph" role="img" aria-label="How high the voice is over time" hidden></canvas>
 
       <div class="begin" id="begin">
         <h2>Speak and see your voice</h2>
@@ -47,7 +47,6 @@
         <input id="file" class="unseen" type="file" accept="audio/*,video/*">
         <label class="button quiet" for="file">Upload a voice to match</label>
         <div class="begin-more">
-          <button type="button" class="link" id="use-range">Find your voice type</button>
           <button type="button" class="link" id="open-past" hidden>Practice history</button>
         </div>
       </div>
@@ -77,8 +76,9 @@
     </section>
 
     <ul class="legend" id="legend" hidden>
-      <li class="is-original" id="legend-original">Original voice</li>
+      <li class="is-original" id="legend-original">Path to follow</li>
       <li class="is-yours" id="legend-yours">Your voice</li>
+      <li class="is-off" id="legend-off">Off the path</li>
       <li class="is-loud" id="legend-loud">Thicker is louder</li>
       <li class="is-looking" id="legend-looking">Looking at the camera</li>
     </ul>
@@ -93,7 +93,7 @@
         <p class="small">How closely your ups and downs follow the original. A higher or lower voice is fine. It does not check your words.</p>
       </div>
       <dl class="facts">
-        <div class="only-match"><dt>Tune</dt><dd><strong id="tune-word"></strong><span id="tune-more"></span></dd></div>
+        <div class="only-match"><dt>Accuracy</dt><dd><strong id="tune-word"></strong><span id="tune-more"></span></dd></div>
         <div class="only-match"><dt>Timing</dt><dd><strong id="time-word"></strong><span id="time-more"></span></dd></div>
         <div><dt>Loudness</dt><dd><strong id="loud-word"></strong><span id="loud-more"></span></dd></div>
         <div><dt>Speed</dt><dd><strong id="speed-word"></strong><span id="speed-more"></span></dd></div>
@@ -103,18 +103,11 @@
       <details id="deeper">
         <summary>More info</summary>
         <dl class="facts">
-          <div><dt>Long notes</dt><dd><strong id="hold-word"></strong><span id="hold-more"></span></dd></div>
-          <div><dt>Vibrato</dt><dd><strong id="vib-word"></strong><span id="vib-more"></span></dd></div>
+          <div><dt>Long sounds</dt><dd><strong id="hold-word"></strong><span id="hold-more"></span></dd></div>
+          <div><dt>Vibration</dt><dd><strong id="vib-word"></strong><span id="vib-more"></span></dd></div>
           <div><dt>Breath</dt><dd><strong id="breath-word"></strong><span id="breath-more"></span></dd></div>
         </dl>
       </details>
-    </section>
-
-    <!-- Voice type -->
-    <section class="type" id="type" aria-label="Your voice type" hidden>
-      <h2 id="type-word"></h2>
-      <p id="type-more"></p>
-      <p class="small">A guess from the lowest and highest note you held. A teacher also listens to the colour of your voice.</p>
     </section>
 
     <!-- Practice history -->
@@ -142,7 +135,7 @@
         <div><dt>Pauses</dt><dd id="live-pauses">–</dd></div>
         <div id="live-eye-part"><dt>Eye contact</dt><dd id="live-eye">–</dd><p id="live-looking"></p></div>
       </dl>
-      <p class="small">Speed is a rough estimate, in beats a second.</p>
+      <p class="small">Speed is a rough estimate, in syllables a second.</p>
     </section>
 
     <!-- More info about the uploaded voice -->
@@ -152,11 +145,11 @@
     </section>
   </main>
 
-  <script src="js/pitch.js?v=8"></script>
-  <script src="js/measure.js?v=8"></script>
-  <script src="js/graph.js?v=8"></script>
-  <script src="js/mic.js?v=8"></script>
-  <script src="js/eyes.js?v=8"></script>
-  <script src="js/app.js?v=8"></script>
+  <script src="js/pitch.js?v=9"></script>
+  <script src="js/measure.js?v=9"></script>
+  <script src="js/graph.js?v=9"></script>
+  <script src="js/mic.js?v=9"></script>
+  <script src="js/eyes.js?v=9"></script>
+  <script src="js/app.js?v=9"></script>
 </body>
 </html>

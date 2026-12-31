@@ -40,6 +40,20 @@
     return good / off.size;
   }
 
+  // For the colour of your line in the result: 1 where you were a semitone or more off the original.
+  // Where the original is silent there is no path, so the colour stays as it was.
+  function offPath(original, yours, shift, pairs) {
+    const off = new Uint8Array(yours.length);
+    const best = new Float32Array(yours.length).fill(Infinity);
+    for (const [i, j] of pairs) {
+      if (original[i] !== original[i] || yours[j] !== yours[j]) continue;
+      const d = Math.abs(yours[j] - shift - original[i]);
+      for (let k = Math.max(0, j - 2); k <= j + 2 && k < off.length; k++) best[k] = Math.min(best[k], d);
+    }
+    for (let k = 0; k < off.length; k++) off[k] = best[k] < 1 ? 0 : best[k] < Infinity ? 1 : off[k - 1] || 0;
+    return off;
+  }
+
   // Timing: how late each phrase starts, in seconds, and how long it lasts next to the original.
   // `about` is how late the whole take is, in frames, so each phrase is looked for in the right place.
   function timing(original, yours, about = 0) {
@@ -138,41 +152,13 @@
     return drops.length ? { drop: Pitch.median(drops), longest, count: drops.length } : null;
   }
 
-  /*
-    Range: the lowest and highest note held for at least 0.3 s, so a stray point does not count.
-    A single note far away from all the others is most likely a reading mistake, so it is left out.
-  */
+  // Range: between which heights the voice is 96% of the time, so stray points do not count.
   function range(semis) {
-    const list = held(semis, 0.3).notes.map(n => n[2]).sort((a, b) => a - b);
-    if (list.length < 2) return null;
-    while (list.length > 4 && list[1] - list[0] > 7) list.shift();
-    while (list.length > 4 && list[list.length - 1] - list[list.length - 2] > 7) list.pop();
-    return { low: list[0], high: list[list.length - 1] };
+    const v = Array.from(semis).filter(s => s === s);
+    return v.length < frames(1) ? null : { low: Pitch.percentile(v, 0.02), high: Pitch.percentile(v, 0.98) };
   }
 
-  // ---- Voice type ----
-
-  // The usual range of each choir voice, as piano key numbers (60 is middle C).
-  const TYPES = [
-    { name: 'Bass', low: 40, high: 64 }, { name: 'Tenor', low: 48, high: 72 },
-    { name: 'Alto', low: 53, high: 77 }, { name: 'Soprano', low: 60, high: 84 },
-  ];
-  const key = semis => semis + 33;
-  const NAMES = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
-  const note = semis => { const k = Math.round(key(semis)); return NAMES[k % 12] + (Math.floor(k / 12) - 1); };
-
-  // The lowest and highest note you held, and the choir voice whose usual range is closest.
-  function voiceType(raw) {
-    const { notes } = held(raw, 0.4);
-    if (!notes.length) return null;
-    const low = Math.min(...notes.map(n => n[2])), high = Math.max(...notes.map(n => n[2]));
-    if (high - low < 10) return { low, high, type: null };
-    const order = TYPES.map(t => ({ name: t.name, far: Math.abs(key(low) - t.low) + Math.abs(key(high) - t.high) }))
-      .sort((a, b) => a.far - b.far);
-    return { low, high, type: order[0].name, near: order[1].far - order[0].far < 6 ? order[1].name : null };
-  }
-
-  const api = { phrases, tune, timing, longNotes, breath, range, voiceType, note };
+  const api = { phrases, tune, timing, longNotes, breath, range, offPath };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Measure = api;
 })(typeof self !== 'undefined' ? self : this);

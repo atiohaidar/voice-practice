@@ -14,8 +14,8 @@ Not tested yet: a real microphone, a real camera, and Chrome on an Android phone
 | Match score, speech | The same sentence by people who were not imitating (PTDB-TUG) | Only 58% in the right order, close to guessing |
 | Vibrato | Songs sung with and without it (VocalSet) | Found in 97%, wrongly found in 3%. On scales 91% and 15% |
 | Long notes | Long straight notes by professionals (VocalSet) | At least 9 in 10 called steady. No recordings labelled "shaky" were found |
+| Colour and hints while matching | 4 real recordings copied in a higher voice, 0 to 1 s late (FLEURS) | 0 to 2% wrongly shown as off the path, no wrong hints. With 1.5 s made too high, "Lower" came up in both tests |
 | Timing | One recording, moved by 0 to 1.3 s | Exact in the calculation. In the browser about 0.2 s off |
-| Voice type | 20 singers, standard scales only (VocalSet) | Not proven: they did not sing their lowest and highest notes |
 | Speed | 88 Indonesian recordings (FLEURS), syllables counted from the text | Counts 87% of the syllables, usually 78 to 96%. Fair for comparing two recordings, not an exact count. Long sung notes can count as more than one beat |
 | Breath | | Not proven: no recordings with known answers |
 | Eye contact | Photos of 56 people | 10 degrees below the camera still counts as eye contact for 25% |

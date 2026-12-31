@@ -9,6 +9,7 @@
   --muted: #6B6B64;
   --original: #A9A9A0;
   --yours: #2E5A4C;
+  --off: #96620A;
   --strong: #292925;
   --on-strong: #F4F4F0;
 }
@@ -23,6 +24,7 @@
     --muted: #9A988F;
     --original: #77766F;
     --yours: #8FBFAE;
+    --off: #E0AE55;
     --strong: #E6E4DC;
     --on-strong: #1A1B19;
   }
@@ -130,8 +132,9 @@ progress { width: 200px; max-width: 60%; height: 6px; accent-color: var(--yours)
 }
 .legend li { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
 .legend li::before { content: ""; width: 26px; border-radius: 4px; }
-.is-original::before { height: 7px; background: var(--original); }
+.is-original::before { height: 12px; background: var(--original); }
 .is-yours::before { height: 3px; background: var(--yours); }
+.is-off::before { height: 3px; background: var(--off); }
 .is-loud::before { height: 7px; background: linear-gradient(var(--muted), var(--muted)); clip-path: polygon(0 40%, 100% 0, 100% 100%, 0 60%); }
 
 .is-looking::before { height: 5px; background: var(--yours); opacity: .55; }
@@ -247,10 +250,9 @@ dd span { display: block; color: var(--muted); font-size: 14px; line-height: 1.5
 .about { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border); }
 .about .facts { margin-top: 12px; }
 
-/* Voice type and history */
-.type, .past { margin-top: 20px; }
-.type h2, .past h2 { font-size: 22px; font-weight: 800; line-height: 1.3; }
-.type p { margin: 6px 0 0; }
+/* Practice history */
+.past { margin-top: 20px; }
+.past h2 { font-size: 22px; font-weight: 800; line-height: 1.3; }
 .past ul { margin: 8px 0 14px; padding: 0; list-style: none; }
 .past li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 14px; padding: 10px 0; border-bottom: 1px solid var(--border); color: var(--text); }
 .past li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
