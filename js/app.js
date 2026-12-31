@@ -1,9 +1,10 @@
 /*
-  Three ways to practice:
+  Four ways to practice:
     voice    speak, and see your own line
     camera   the same, and it checks if you look at the camera
-    match    upload a voice, then follow its line with yours
-  The steps are: home, line (only for match), live, result.
+    match    upload a voice, then follow its line with yours, all of it or one part
+    range    sing your lowest and highest note, for a guess of your voice type
+  The steps are: home, past, line (only for match), live, result.
 */
 (function () {
   'use strict';
@@ -18,6 +19,8 @@
   audio.preload = 'auto';
 
   let original = null;               // { semis, db, fine, sounding, count, seconds, skip }
+  let aim = null;                    // the part of the original to follow, maybe slowed down
+  let part = null;                   // { from, to, rate } in seconds of the original
   let step = 'home';
   let mode = 'match';
   let take = null;                   // the recording being made now
@@ -30,16 +33,17 @@
   function show(next) {
     step = next;
     const home = next === 'home', line = next === 'line', live = next === 'live', end = next === 'result';
-    const match = mode === 'match', camera = mode === 'camera';
+    const match = mode === 'match', camera = mode === 'camera', range = mode === 'range', past = next === 'past';
     $('app').dataset.step = next;
     $('app').dataset.mode = mode;
     $('begin').hidden = !home;
+    $('stage').hidden = past;
     $('graph').hidden = home;
     $('camera').hidden = !(live && camera);
-    $('file-name').hidden = home || !match;
-    $('legend').hidden = home || !(match || (camera && end));
+    $('file-name').hidden = home || past || !match;
+    $('legend').hidden = home || past;
     $('legend-original').hidden = !match;
-    $('legend-yours').hidden = line;
+    $('legend-yours').hidden = line || !(match || (camera && end));
     $('legend-looking').hidden = !(camera && end && result && result.eyes);
     $('play').hidden = !line;
     $('match').hidden = !(line || end);
@@ -49,11 +53,17 @@
     $('more').hidden = !live;
     $('live').hidden = !(live && more);
     $('live-eye-part').hidden = !camera;
-    $('home').hidden = !(line || end);
-    $('result').hidden = !end;
+    $('choose').hidden = !line;
+    $('part').hidden = !(line && choosing);
+    $('home').hidden = !(line || end || past);
+    $('home').textContent = past ? 'Back' : 'Start over';
+    $('result').hidden = !end || range;
+    $('type').hidden = !end || !range;
+    $('past').hidden = !past;
+    $('open-past').hidden = !history().length;
     $('count').hidden = true;
     $('busy').hidden = true;
-    if (!home) graph.size();
+    if (!home && !past) graph.size();
     $('seek').hidden = !(line || end) || graph.whole;
     say(home ? PRIVATE : '');
   }
@@ -94,9 +104,15 @@
       if (mine !== job) return;
       if (!hasVoice(a)) throw new Error('no-voice');
       original = trim(a);
+      original.loud = loudness(original.semis, original.db);
       if (audio.src) URL.revokeObjectURL(audio.src);
       audio.src = URL.createObjectURL(file);
       $('file-name').textContent = file.name;
+      $('choose').textContent = 'Practise a part';
+      $('choose').setAttribute('aria-expanded', false);
+      part = { from: 0, to: original.seconds, rate: 1 };
+      choosing = false;
+      setPart();
       backToLine();
       say(cut ? 'This file is long, so only the first 10 minutes are used.' : '');
     } catch (error) {
@@ -121,7 +137,7 @@
       const x = buffer.getChannelData(c);
       for (let i = 0; i < length; i++) sound[i] += x[i] / buffer.numberOfChannels;
     }
-    return { sound, cut: buffer.length > length };
+    return { sound: Pitch.cutRumble(sound), cut: buffer.length > length };
   }
 
   // Leaves out the silence before the first tone and after the last sound.
@@ -138,6 +154,7 @@
 
   // ---- Look at the original and listen to it ----
 
+  let choosing = false;              // is "Practise a part" open
   let place = 0;                     // the moment shown, in seconds
 
   function backToLine() {
@@ -148,17 +165,61 @@
     look(0);
   }
 
+  // Fills in the sliders for the part.
+  function setPart() {
+    for (const id of ['part-from', 'part-to']) $(id).max = original.seconds.toFixed(1);
+    $('part-from').value = part.from;
+    $('part-to').value = part.to;
+    $('part-from-time').textContent = clock(part.from);
+    $('part-to-time').textContent = clock(part.to);
+    for (const r of document.getElementsByName('rate')) r.checked = Number(r.value) === part.rate;
+    audio.playbackRate = part.rate;          // browsers keep the height of the voice when it is slowed down
+  }
+
+  // For the thickness of a line: how loud each moment is, and how loud the voice gets.
+  const loudness = (semis, db) => ({ db, top: Pitch.percentile(Array.from(db).filter((_, i) => semis[i] === semis[i]), 0.95) });
+
+  const clock = s => Math.floor(s / 60) + ':' + (s % 60).toFixed(1).padStart(4, '0');
+
+  function movePart(which, value) {
+    const least = Math.min(1, original.seconds);
+    if (which === 'from') part.from = Math.max(0, Math.min(value, part.to - least));
+    else part.to = Math.min(original.seconds, Math.max(value, part.from + least));
+    pause();
+    setPart();
+    look(which === 'from' ? part.from : part.to);
+    place = part.from;
+  }
+
+  // Cuts the part out of the original and stretches it when it is slowed down.
+  function cutPart() {
+    const { from, to, rate } = part;
+    const a = Math.floor(from / FRAME), length = Math.min(original.count, Math.ceil(to / FRAME)) - a;
+    const count = Math.floor(length / rate);
+    const take = (list, many) => {
+      const out = new list.constructor(count * many);
+      for (let i = 0; i < out.length; i++) out[i] = list[a * many + Math.floor(i * rate)];
+      return out;
+    };
+    const cut = {
+      semis: take(original.semis, 1), db: take(original.db, 1), sounding: take(original.sounding, 1),
+      fine: take(original.fine, 2), count, seconds: count * FRAME,
+    };
+    cut.loud = { db: cut.db, top: original.loud.top };
+    return cut;
+  }
+
   function look(t) {
     const seconds = step === 'result' ? result.seconds : original.seconds;
     place = Math.max(0, Math.min(seconds, t));
     $('seek').value = place;
-    if (step === 'result') graph.draw({ at: place, yours: result.semis, shift: result.shift, eyes: result.eyes });
-    else graph.draw({ at: place, now: !audio.paused || place > 0 });
+    if (step === 'result') graph.draw({ at: place, yours: result.semis, shift: result.shift, eyes: result.eyes, loud: result.loud, loudOriginal: mode === 'match' ? aim.loud : null });
+    else graph.draw({ at: place, now: !audio.paused || place > 0, part: [part.from, part.to], loudOriginal: original.loud });
   }
 
   function play() {
     if (!audio.paused) return pause();
-    if (place > original.seconds - 0.1) place = 0;
+    if (place < part.from || place > part.to - 0.1) place = part.from;
     audio.currentTime = original.skip + place;
     audio.play().then(follow).catch(() => {
       pause();
@@ -175,25 +236,34 @@
   function follow() {
     if (audio.paused || step !== 'line') return;
     const t = audio.currentTime - original.skip;
-    if (t >= original.seconds || audio.ended) { pause(); look(0); return; }
+    if (t >= part.to || audio.ended) {
+      if (!choosing) { pause(); look(part.from); return; }
+      audio.currentTime = original.skip + part.from;       // the part repeats until you press Pause
+      if (audio.ended) audio.play().catch(pause);
+    }
     look(t);
     requestAnimationFrame(follow);
   }
-  audio.addEventListener('ended', () => { pause(); if (step === 'line' && original) look(0); });
+  audio.addEventListener('ended', () => {
+    if (step !== 'line' || !original) return;
+    if (choosing) { audio.currentTime = original.skip + part.from; audio.play().then(follow).catch(pause); }
+    else { pause(); look(part.from); }
+  });
 
   // ---- Speak ----
 
   async function start(how) {
     if (take) return;
     mode = how;
+    if (how === 'match') aim = cutPart();
     const match = how === 'match', camera = how === 'camera';
     pause();
-    for (const id of ['match', 'use-voice', 'use-camera']) $(id).disabled = true;
+    for (const id of ['match', 'use-voice', 'use-camera', 'use-range']) $(id).disabled = true;
     say(camera ? 'Allow the camera and the microphone to start.' : 'Allow the microphone to start.');
     const mic = new Mic();
     const t = {
-      mic, camera, limit: match ? original.seconds + 1 : LONGEST,
-      x: new Float32Array(Pitch.RATE * (match ? Math.ceil(original.seconds + 2) : 30)), n: 0,
+      mic, camera, limit: match ? aim.seconds + 1 : LONGEST,
+      x: new Float32Array(Pitch.RATE * (match ? Math.ceil(aim.seconds + 2) : 30)), n: 0,
       reader: new Pitch.LiveReader(), numbers: new Pitch.LiveNumbers(), semis: [],
       gaps: [], shift: match ? null : 0, shown: 0, going: false, over: false, eyes: null, eyeProblem: '',
     };
@@ -201,21 +271,23 @@
     let problem = null;
     if (camera) Eyes.load().catch(() => {});       // starts loading while you answer the question
     try {
-      await mic.open(piece => hear(t, piece), camera);
+      await mic.open(piece => hear(t, piece), camera, () => lost(t));
     } catch (error) { problem = error; }
-    for (const id of ['match', 'use-voice', 'use-camera']) $(id).disabled = false;
+    for (const id of ['match', 'use-voice', 'use-camera', 'use-range']) $(id).disabled = false;
     if (take !== t) return mic.close();
     if (problem) {
       take = null;
       const why = {
         NotAllowedError: 'The microphone is not allowed yet. Allow it for this page in your browser, then try again.',
         NotFoundError: 'No microphone was found on this device.',
+        NotReadableError: 'Another app is using the microphone. Close it, then try again.',
       };
       say(why[problem.name] || 'The microphone can’t be opened here.', true);
       return;
     }
 
-    if (!match) graph.loadFree(FRAME);
+    if (match) graph.load(aim.semis, aim.seconds, FRAME);
+    else graph.loadFree(FRAME);
     show('live');
     clearNumbers();
     graph.draw({ at: 0, now: match });
@@ -223,6 +295,7 @@
     if (camera) await prepareEyes(t);
     if (take !== t) return;
     if (match || t.eyes) {
+      if (camera) scrollTo(0, 0);      // the numbers and the picture are at the top, by the lens
       if (match) say('Follow the line with your voice.');
       for (const n of ['3', '2', '1']) {
         $('count').hidden = false;
@@ -230,18 +303,35 @@
         await new Promise(r => setTimeout(r, 800));
         if (take !== t) return;
       }
+      for (let i = 0; i < 30 && t.eyes && !t.eyes.ready; i++) {
+        await new Promise(r => setTimeout(r, 100));
+        if (take !== t) return;
+      }
       $('count').hidden = true;
     }
     if (t.eyes) t.eyes.begin();
-    if (!match) say(t.eyeProblem || 'Speak now. Your voice draws the line.', !!t.eyeProblem);
+    if (!match) say(t.eyeProblem || (how === 'range' ? 'Hold your lowest easy note, then go up step by step to your highest. Then press Stop.'
+      : 'Speak now. Your voice draws the line.'), !!t.eyeProblem);
     t.going = true;
     paint(t);
     tick(t);
   }
 
-  // The phone screen would switch off while you speak.
+  // The phone screen would switch off while you speak. The phone drops this when you leave the page.
   function keepAwake(t) {
     if (navigator.wakeLock) navigator.wakeLock.request('screen').then(l => { if (take === t) t.lock = l; else l.release(); }).catch(() => {});
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (take && document.visibilityState === 'visible') keepAwake(take);
+  });
+
+  // The microphone was taken away: keep what was recorded so far.
+  async function lost(t) {
+    if (take !== t) return;
+    const part = t.going;
+    await finish();
+    if (!take && (step === 'result' || !part)) say('The microphone was disconnected, so the recording stopped.', true);
   }
 
   // Every new piece of sound comes here.
@@ -263,10 +353,10 @@
     while ((t.semis.length + 1) * Pitch.HOP <= t.n) {
       const i = t.semis.length;
       if (mode !== 'match') t.reader.learnWhileTalking(t.numbers.now());
-      const s = t.reader.read(t.x, (i + 1) * Pitch.HOP);
-      t.semis.push(s);
+      t.reader.read(t.x, (i + 1) * Pitch.HOP, t.semis);
+      const s = t.semis[i];
       if (mode !== 'match') continue;
-      const o = original.semis[i];
+      const o = aim.semis[i];
       if (s === s && o === o && o !== undefined) t.gaps.push(s - o);
       if (s === s && (t.shift === null || i % 5 === 0)) t.shift = height(t, s);
     }
@@ -276,7 +366,7 @@
   // How far your voice sits above or below the original.
   function height(t, s) {
     if (t.gaps.length) return Pitch.median(t.gaps.length > 600 ? t.gaps.slice(-600) : t.gaps);
-    if (t.middle === undefined) t.middle = Pitch.median(original.semis.filter(v => v === v));
+    if (t.middle === undefined) t.middle = Pitch.median(aim.semis.filter(v => v === v));
     return s - t.middle;
   }
 
@@ -287,8 +377,14 @@
       t.shown += (t.shift - t.shown) * 0.12;
     }
     t.frames = (t.frames || 0) + 1;
+    if (t.frames % 30 === 1 || !t.loud) {
+      const from = Math.max(0, t.semis.length - 1500);
+      const top = loudness(t.semis.slice(from), t.numbers.db.slice(from)).top;
+      t.loud = { db: t.numbers.db, top: top === top ? (t.loud && t.loud.top === t.loud.top ? t.loud.top + (top - t.loud.top) * 0.3 : top) : NaN };
+    }
     if (graph.free && t.frames % 6 === 0) graph.follow(t.semis.slice(-1500));
-    graph.draw({ at: Math.min(t.limit, t.n / Pitch.RATE, mode === 'match' ? original.seconds : Infinity), now: true, yours: t.semis, shift: t.shown });
+    graph.draw({ at: Math.min(t.limit, t.n / Pitch.RATE, mode === 'match' ? aim.seconds : Infinity), now: true, yours: t.semis, shift: t.shown,
+      loud: t.loud.top === t.loud.top ? t.loud : null, loudOriginal: mode === 'match' ? aim.loud : null });
     requestAnimationFrame(() => paint(t));
   }
 
@@ -395,11 +491,13 @@
 
   // ---- Result ----
 
+  // Drops the recording and goes back to where it was started.
+  function giveUp() {
+    if (mode === 'match') { drop(); backToLine(); } else home();
+  }
+
   async function finish() {
-    if (take && !take.going) {       // stopped before it began
-      if (mode === 'match') { drop(); backToLine(); } else home();
-      return;
-    }
+    if (take && !take.going) return giveUp();       // stopped before it began
     const t = drop();
     if (!t) return;
     const mine = job, match = mode === 'match';
@@ -409,7 +507,7 @@
     if (mine !== job) return;
     const long = t.n > Pitch.RATE;
     const c = !long || !hasVoice(yours) ? null
-      : match ? Pitch.compare(original, yours, 0, original.count) : {};
+      : match ? Pitch.compare(aim, yours, 0, aim.count) : {};
     if (!c) {
       if (match) backToLine(); else home();
       say(long ? 'Your voice was not heard clearly. Move closer to the microphone and try again.'
@@ -418,19 +516,34 @@
     }
     c.yours = t.numbers.read(t.semis) || Pitch.describe(yours);     // the same numbers as in More info
     const eyes = t.eyes && t.eyes.spans.length ? t.eyes.spans : null;
-    result = { semis: yours.semis, shift: match ? c.shift : 0, seconds: match ? original.seconds : yours.seconds, eyes };
+    result = { semis: yours.semis, shift: match ? c.shift : 0, seconds: match ? aim.seconds : yours.seconds, eyes, loud: loudness(yours.semis, yours.db) };
     if (!match) graph.endFree(yours.semis, yours.seconds);
     $('seek').max = result.seconds;
     show('result');
-    if (match) tellMatch(c); else tellFree(c.yours);
-    tellEyes(t);
+    if (mode === 'range') tellType(yours);
+    else {
+      if (match) tellMatch(c, yours); else tellFree(c.yours);
+      tellEyes(t);
+      tellMore(yours);
+    }
     look(0);
   }
 
-  function tellMatch(c) {
+  function tellMatch(c, yours) {
+    const tune = Measure.tune(aim.semis, yours.semis, c.shift, c.pairs), time = Measure.timing(aim.semis, yours.semis, c.late);
+    remember(c.score, tune);
+    $('tune-word').textContent = tune === null ? 'Not measured' : Math.round(tune * 100) + '% on the note';
+    $('tune-more').textContent = 'Less than one semitone off. A higher or lower voice is fine.';
+    if (!time) { $('time-word').textContent = 'Not measured'; $('time-more').textContent = ''; } else {
+      const late = time.late, by = Math.abs(late).toFixed(1) + ' s', long = Math.round((time.length - 1) * 100);
+      $('time-word').textContent = Math.abs(late) < 0.25 ? 'On time' : late > 0 ? by + ' late' : by + ' early';
+      $('time-more').textContent = Math.abs(long) < 15 ? 'You hold phrases about as long as the original.'
+        : 'Your phrases are ' + Math.abs(long) + '% ' + (long < 0 ? 'shorter' : 'longer') + ' than the original.';
+    }
     const you = c.yours, them = c.original;
     $('result').classList.remove('alone');
     $('score-part').hidden = false;
+    for (const e of document.querySelectorAll('.only-match')) e.hidden = false;
     $('score').textContent = c.score;
 
     const d = Math.round(you.loudness) - Math.round(them.loudness);
@@ -453,6 +566,7 @@
   function tellFree(you) {
     $('result').classList.add('alone');
     $('score-part').hidden = true;
+    for (const e of document.querySelectorAll('.only-match')) e.hidden = true;
     $('loud-word').textContent = decibel(you.loudness);
     $('loud-more').textContent = '0 dB is the loudest this microphone can take.';
     if (you.speed.count < 4) notEnough();
@@ -463,6 +577,62 @@
     const p = you.pauses;
     $('pause-word').textContent = p.count === 0 ? 'None' : p.count + (p.count === 1 ? ' pause' : ' pauses');
     $('pause-more').textContent = p.count ? p.seconds.toFixed(1) + ' seconds in total.' : 'No silence longer than a third of a second.';
+  }
+
+  function tellMore(yours) {
+    const long = Measure.longNotes(yours.raw), breath = Measure.breath(yours.semis, yours.db);
+    $('hold-word').textContent = !long ? 'None' : long.wobble < 20 ? 'Steady' : long.wobble < 28 ? 'A little shaky' : 'Shaky';
+    $('hold-more').textContent = long ? long.count + (long.count === 1 ? ' held note' : ' held notes') + ', drifting about ' + Math.round(long.wobble) + '% of a semitone.'
+      : 'Hold one note for a second to see how steady it is.';
+    const v = long && long.vibrato;
+    $('vib-word').textContent = !long ? 'Not measured' : v ? 'Yes' : 'None heard';
+    $('vib-more').textContent = v ? 'About ' + Math.round(v.rate) + ' swings a second.' : 'An even, fast swing on held notes. Speech does not need it.';
+    $('breath-word').textContent = !breath ? 'Not enough sound' : breath.drop > 9 ? 'Fades at the end' : 'Strong to the end';
+    $('breath-more').textContent = breath ? 'Longest phrase ' + breath.longest.toFixed(1) + ' s. A guess from how loud your phrases end.'
+      : 'Speak or sing a longer phrase to see this.';
+  }
+
+  function tellType(yours) {
+    const v = Measure.voiceType(yours.raw);
+    $('type-word').textContent = !v ? 'No held note was heard' : !v.type ? 'Not wide enough for a guess'
+      : (v.near ? 'Between ' + v.type.toLowerCase() + ' and ' + v.near.toLowerCase() : 'Closest to ' + v.type.toLowerCase());
+    $('type-more').textContent = !v ? 'Hold each note for about a second.'
+      : 'From ' + Measure.note(v.low) + ' to ' + Measure.note(v.high) + '.' + (v.type ? '' : ' Go lower and higher, as far as it stays easy.');
+  }
+
+  // ---- Practice history, only in this browser ----
+
+  function history() {
+    try { return JSON.parse(localStorage.getItem('practice')) || []; } catch (_) { return []; }
+  }
+
+  function remember(score, tune) {
+    const whole = part.to - part.from > original.seconds - 0.1;
+    const list = history();
+    list.push({ at: Date.now(), name: $('file-name').textContent, part: whole ? null : [part.from, part.to], rate: part.rate, score, tune });
+    try { localStorage.setItem('practice', JSON.stringify(list.slice(-1000))); } catch (_) { /* private windows may not save */ }
+  }
+
+  function showPast() {
+    const groups = new Map();
+    for (const p of history()) {
+      const day = new Date(p.at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+      const what = p.name + (p.part ? ', ' + clock(p.part[0]) + ' to ' + clock(p.part[1]) : '') + (p.rate < 1 ? ', slower' : '');
+      const id = day + '\n' + what, g = groups.get(id) || { day, what, best: 0, tries: 0 };
+      g.best = Math.max(g.best, p.score);
+      g.tries++;
+      groups.delete(id);
+      groups.set(id, g);
+    }
+    $('past-list').replaceChildren(...[...groups.values()].reverse().map(g => {
+      const li = document.createElement('li'), name = document.createElement('span'), best = document.createElement('strong'), more = document.createElement('small');
+      name.textContent = g.what;
+      best.textContent = 'Best ' + g.best + '%';
+      more.textContent = g.day + ', ' + g.tries + (g.tries === 1 ? ' try' : ' tries');
+      li.append(name, best, more);
+      return li;
+    }));
+    show('past');
   }
 
   function notEnough() {
@@ -483,6 +653,24 @@
 
   $('use-voice').addEventListener('click', () => start('voice'));
   $('use-camera').addEventListener('click', () => start('camera'));
+  $('use-range').addEventListener('click', () => start('range'));
+  $('open-past').addEventListener('click', showPast);
+  $('past-clear').addEventListener('click', () => {
+    if (!confirm('Delete your whole practice history?')) return;
+    try { localStorage.removeItem('practice'); } catch (_) { /* nothing was saved */ }
+    home();
+  });
+  $('choose').addEventListener('click', () => {
+    choosing = !choosing;
+    $('choose').setAttribute('aria-expanded', choosing);
+    $('choose').textContent = choosing ? 'Use all of it' : 'Practise a part';
+    if (!choosing) { pause(); part = { from: 0, to: original.seconds, rate: 1 }; setPart(); }
+    $('part').hidden = !choosing;
+    look(part.from);
+  });
+  $('part-from').addEventListener('input', e => movePart('from', Number(e.target.value)));
+  $('part-to').addEventListener('input', e => movePart('to', Number(e.target.value)));
+  for (const r of document.getElementsByName('rate')) r.addEventListener('change', () => { part.rate = Number(r.value); audio.playbackRate = part.rate; });
   $('file').addEventListener('change', e => { openFile(e.target.files[0]); e.target.value = ''; });
   $('play').addEventListener('click', play);
   $('match').addEventListener('click', () => start(mode));
@@ -515,7 +703,7 @@
   });
 
   addEventListener('resize', () => { if (step === 'line' || step === 'result') $('seek').hidden = graph.whole; });
-  addEventListener('pagehide', drop);
+  addEventListener('pagehide', () => { if (take) giveUp(); });
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => graph.draw());
   show('home');
 })();

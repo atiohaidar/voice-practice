@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500&family=Nunito:wght@700;800&display=swap">
-  <link rel="stylesheet" href="style.css?v=2">
+  <link rel="stylesheet" href="style.css?v=5">
 </head>
 <body>
   <main id="app" data-step="upload">
@@ -46,6 +46,10 @@
         </div>
         <input id="file" class="unseen" type="file" accept="audio/*,video/*">
         <label class="button quiet" for="file">Upload a voice to match</label>
+        <div class="begin-more">
+          <button type="button" class="link" id="use-range">Find your voice type</button>
+          <button type="button" class="link" id="open-past" hidden>Practice history</button>
+        </div>
       </div>
 
       <div class="busy" id="busy" hidden>
@@ -58,9 +62,24 @@
 
     <input id="seek" class="seek" type="range" min="0" max="1" step="0.01" value="0" aria-label="Move along the recording" hidden>
 
+    <!-- Practise one part of the uploaded voice -->
+    <section class="part" id="part" aria-label="Practise a part" hidden>
+      <label for="part-from">From <output id="part-from-time"></output></label>
+      <input id="part-from" type="range" min="0" step="0.1" value="0">
+      <label for="part-to">To <output id="part-to-time"></output></label>
+      <input id="part-to" type="range" min="0" step="0.1" value="0">
+      <fieldset>
+        <legend>Speed</legend>
+        <label><input type="radio" name="rate" value="1" checked> Normal</label>
+        <label><input type="radio" name="rate" value="0.75"> Slower</label>
+        <label><input type="radio" name="rate" value="0.5"> Half</label>
+      </fieldset>
+    </section>
+
     <ul class="legend" id="legend" hidden>
       <li class="is-original" id="legend-original">Original voice</li>
       <li class="is-yours" id="legend-yours">Your voice</li>
+      <li class="is-loud" id="legend-loud">Thicker is louder</li>
       <li class="is-looking" id="legend-looking">Looking at the camera</li>
     </ul>
 
@@ -71,18 +90,44 @@
       <div class="score" id="score-part">
         <h2 id="score-label">Match score</h2>
         <p class="score-number"><span id="score">0</span><small>%</small></p>
-        <p class="small">How closely your ups and downs follow the original. A higher or lower voice is fine.</p>
+        <p class="small">How closely your ups and downs follow the original. A higher or lower voice is fine. It does not check your words.</p>
       </div>
       <dl class="facts">
+        <div class="only-match"><dt>Tune</dt><dd><strong id="tune-word"></strong><span id="tune-more"></span></dd></div>
+        <div class="only-match"><dt>Timing</dt><dd><strong id="time-word"></strong><span id="time-more"></span></dd></div>
         <div><dt>Loudness</dt><dd><strong id="loud-word"></strong><span id="loud-more"></span></dd></div>
         <div><dt>Speed</dt><dd><strong id="speed-word"></strong><span id="speed-more"></span></dd></div>
         <div><dt>Pauses</dt><dd><strong id="pause-word"></strong><span id="pause-more"></span></dd></div>
         <div id="eye-part"><dt>Eye contact</dt><dd><strong id="eye-word"></strong><span id="eye-more"></span></dd></div>
       </dl>
+      <details id="deeper">
+        <summary>More info</summary>
+        <dl class="facts">
+          <div><dt>Long notes</dt><dd><strong id="hold-word"></strong><span id="hold-more"></span></dd></div>
+          <div><dt>Vibrato</dt><dd><strong id="vib-word"></strong><span id="vib-more"></span></dd></div>
+          <div><dt>Breath</dt><dd><strong id="breath-word"></strong><span id="breath-more"></span></dd></div>
+        </dl>
+      </details>
+    </section>
+
+    <!-- Voice type -->
+    <section class="type" id="type" aria-label="Your voice type" hidden>
+      <h2 id="type-word"></h2>
+      <p id="type-more"></p>
+      <p class="small">A guess from the lowest and highest note you held. A teacher also listens to the colour of your voice.</p>
+    </section>
+
+    <!-- Practice history -->
+    <section class="past" id="past" aria-label="Practice history" hidden>
+      <h2>Practice history</h2>
+      <ul id="past-list"></ul>
+      <p class="small">Saved only in this browser.</p>
+      <button type="button" class="link" id="past-clear">Delete history</button>
     </section>
 
     <div class="actions" id="actions">
       <button type="button" class="button" id="play" hidden>Play</button>
+      <button type="button" class="button" id="choose" aria-expanded="false" aria-controls="part" hidden>Practise a part</button>
       <button type="button" class="button primary" id="match" hidden>Match it with your voice</button>
       <button type="button" class="button primary" id="stop" hidden>Stop</button>
       <button type="button" class="button" id="more" aria-expanded="false" aria-controls="live" hidden>More info</button>
@@ -101,10 +146,11 @@
     </section>
   </main>
 
-  <script src="js/pitch.js?v=2"></script>
-  <script src="js/graph.js?v=2"></script>
-  <script src="js/mic.js?v=2"></script>
-  <script src="js/eyes.js?v=2"></script>
-  <script src="js/app.js?v=2"></script>
+  <script src="js/pitch.js?v=5"></script>
+  <script src="js/measure.js?v=5"></script>
+  <script src="js/graph.js?v=5"></script>
+  <script src="js/mic.js?v=5"></script>
+  <script src="js/eyes.js?v=5"></script>
+  <script src="js/app.js?v=5"></script>
 </body>
 </html>

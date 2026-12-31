@@ -113,6 +113,10 @@ canvas { display: block; width: 100%; height: 100%; touch-action: pan-y; }
 progress { width: 200px; max-width: 60%; height: 6px; accent-color: var(--yours); }
 .count { font-size: 72px; font-weight: 800; line-height: 1; pointer-events: none; }
 
+/* With the camera, the numbers sit at the top edge, close to the lens. Your eyes follow them,
+   and where you look during the count is saved as "looking at the camera". */
+[data-mode="camera"] .count { position: fixed; inset: 4px 0 auto; z-index: 1; font-size: 44px; }
+
 .seek { display: block; width: 100%; height: 32px; margin: 8px 0 0; accent-color: var(--muted); }
 
 .legend {
@@ -128,6 +132,7 @@ progress { width: 200px; max-width: 60%; height: 6px; accent-color: var(--yours)
 .legend li::before { content: ""; width: 26px; border-radius: 4px; }
 .is-original::before { height: 7px; background: var(--original); }
 .is-yours::before { height: 3px; background: var(--yours); }
+.is-loud::before { height: 7px; background: linear-gradient(var(--muted), var(--muted)); clip-path: polygon(0 40%, 100% 0, 100% 100%, 0 60%); }
 
 .is-looking::before { height: 5px; background: var(--yours); opacity: .55; }
 
@@ -145,6 +150,12 @@ progress { width: 200px; max-width: 60%; height: 6px; accent-color: var(--yours)
 .camera p { margin: 0; color: var(--text); font-size: 14px; line-height: 1.5; }
 .camera span { display: block; color: var(--muted); }
 [data-step="live"][data-mode="camera"] .stage { height: 38vh; min-height: 230px; }
+/* Stop stays in reach, also when the phone lies on its side. */
+[data-step="live"] .actions { position: sticky; bottom: 0; z-index: 1; padding: 8px 0; margin-top: 10px; background: var(--bg); }
+@media (max-height: 480px) {
+  .stage, [data-step="live"][data-mode="camera"] .stage { min-height: 170px; }
+  [data-step="home"] .stage { min-height: 230px; }
+}
 
 /* More info */
 .live { margin-top: 16px; }
@@ -183,6 +194,19 @@ progress { width: 200px; max-width: 60%; height: 6px; accent-color: var(--yours)
 .button:disabled { opacity: .5; cursor: default; }
 :focus-visible { outline: 2px solid var(--yours); outline-offset: 2px; }
 
+.link { padding: 6px 4px; border: 0; background: none; color: var(--muted); font: 400 14px/1.5 Inter, system-ui, sans-serif; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.begin { gap: 12px; }
+.begin-more { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 18px; }
+
+/* One part of the uploaded voice */
+.part { display: grid; grid-template-columns: 92px minmax(0, 1fr); align-items: center; gap: 4px 12px; margin-top: 12px; color: var(--text); font-size: 14px; }
+.part output { font-family: "IBM Plex Mono", ui-monospace, monospace; }
+.part input[type="range"] { width: 100%; height: 36px; margin: 0; accent-color: var(--yours); }
+.part fieldset { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0; padding: 0; border: 0; }
+.part legend { float: left; width: 92px; padding: 8px 0; }
+.part fieldset label { display: flex; align-items: center; gap: 6px; min-height: 40px; }
+.part input[type="radio"] { width: 18px; height: 18px; margin: 0; accent-color: var(--yours); }
+
 /* Result */
 .result {
   display: grid;
@@ -214,6 +238,19 @@ h2, dt { margin: 0; font-size: 15px; font-weight: 700; line-height: 1.6; }
 dd { margin: 0; }
 strong { display: block; font-weight: 800; font-size: 16px; line-height: 1.5; }
 dd span { display: block; color: var(--muted); font-size: 14px; line-height: 1.5; }
+
+#deeper { grid-column: 1 / -1; }
+#deeper summary { padding: 10px 0; color: var(--text); font: 700 15px/1.6 Nunito, system-ui, sans-serif; cursor: pointer; }
+#deeper .facts { padding-top: 6px; }
+
+/* Voice type and history */
+.type, .past { margin-top: 20px; }
+.type h2, .past h2 { font-size: 22px; font-weight: 800; line-height: 1.3; }
+.type p { margin: 6px 0 0; }
+.past ul { margin: 8px 0 14px; padding: 0; list-style: none; }
+.past li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 14px; padding: 10px 0; border-bottom: 1px solid var(--border); color: var(--text); }
+.past li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.past li small { grid-column: 1 / -1; color: var(--muted); font-size: 14px; }
 
 @media (max-width: 600px) {
   .result { grid-template-columns: minmax(0, 1fr); gap: 18px; }

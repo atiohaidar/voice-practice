@@ -4,6 +4,7 @@
   Sound is kept as 16,000 samples a second, one channel.
   Every 20 ms it is turned into one "frame" with:
     semis     how high the voice is, in semitones (NaN when there is no clear tone)
+    raw       the same before smoothing, for looking at vibrato
     db        how loud it is
     sounding  1 when there is sound, 0 when it is a silence
 */
@@ -15,7 +16,7 @@
   const FRAME_SEC = HOP / RATE;
   const HALF = RATE / 2;           // the first search runs at half rate, to be fast on a phone
   const MIN_HZ = 65;
-  const MAX_HZ = 900;
+  const MAX_HZ = 1100;
   const WIN = 400;                 // 50 ms at half rate
   const LAG_MIN = Math.floor(HALF / MAX_HZ);
   const LAG_MAX = Math.ceil(HALF / MIN_HZ);
@@ -65,7 +66,7 @@
       if (v < 0.5 && v <= curve[lag - 1] && v < curve[lag + 1]) {
         // A tone also repeats at 2x and 3x its length, so prefer the shortest.
         const first = found.length ? found[0].lag : lag;
-        found.push({ lag, cost: v + 0.06 * Math.log2(lag / first) });
+        found.push({ lag, cost: v + 0.1 * Math.log2(lag / first) });
       }
     }
     found.sort((a, b) => a.cost - b.cost);
@@ -90,6 +91,27 @@
     const bend = d[b - 1] - 2 * d[b] + d[b + 1];
     const shift = bend > 0 ? 0.5 * (d[b - 1] - d[b + 1]) / bend : 0;
     return RATE / (lo + b + Math.max(-1, Math.min(1, shift)));
+  }
+
+  // Takes out the low hum of fans, traffic and handling, which hides the voice from the
+  // pitch reader. Two filters in a row, with these Q values, cut evenly below RUMBLE_HZ.
+  const RUMBLE_HZ = 75;
+  const RUMBLE_Q = [0.5412, 1.3066];
+
+  function cutRumble(x) {
+    const w = 2 * Math.PI * RUMBLE_HZ / RATE, c = Math.cos(w);
+    for (const q of RUMBLE_Q) {
+      const a = Math.sin(w) / (2 * q), all = 1 + a;
+      const b0 = (1 + c) / 2 / all, a1 = -2 * c / all, a2 = (1 - a) / all;
+      let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+      for (let i = 0; i < x.length; i++) {
+        const y = b0 * (x[i] - 2 * x1 + x2) - a1 * y1 - a2 * y2;
+        x2 = x1; x1 = x[i];
+        y2 = y1; y1 = y;
+        x[i] = y;
+      }
+    }
+    return x;
   }
 
   function loudness(x, at, n) {
@@ -126,57 +148,63 @@
         last = Date.now();
       }
     }
-    const semis = bestPath(x, options);
+    const raw = bestPath(x, options);
+    const semis = raw.slice();
     tidy(semis);
-    return { semis, db, fine, sounding, count, seconds: count * FRAME_SEC };
+    return { semis, raw, db, fine, sounding, count, seconds: count * FRAME_SEC };
   }
 
   // The reading window is centred on the frame.
   function startOf(f) { return Math.max(0, Math.round((f + 0.5) * HOP - SPAN / 2)); }
 
   // Picks one pitch per frame so that the line does not jump between octaves.
+  // `prev` holds the choices of the frame before, each with its cost so far.
+  const NOTHING = [{ lag: 0, total: 0 }];
+
+  function weigh(prev, found) {
+    const now = [{ lag: 0, own: VOICED_LIMIT }];
+    for (const c of found) now.push({ lag: c.lag, own: c.cost });
+    let least = Infinity;
+    for (const c of now) {
+      let best = Infinity;
+      for (const q of prev) {
+        let move = 0;
+        if (q.lag && c.lag) move = 1.2 * Math.abs(Math.log2(c.lag / q.lag));
+        else if (q.lag || c.lag) move = 0.12;
+        if (q.total + move < best) { best = q.total + move; c.from = prev.indexOf(q); }
+      }
+      c.total = best + c.own;
+      least = Math.min(least, c.total);
+    }
+    for (const c of now) c.total -= least;       // only the difference matters
+    return now;
+  }
+
+  const cheapest = list => list.reduce((k, c, i) => (c.total < list[k].total ? i : k), 0);
+
   function bestPath(x, options) {
     const n = options.length;
     const semis = new Float32Array(n).fill(NaN);
-    const back = new Array(n);
-    let prev = [{ lag: 0, total: 0 }];
-    for (let f = 0; f < n; f++) {
-      const now = [{ lag: 0, own: VOICED_LIMIT }];
-      for (const c of options[f]) now.push({ lag: c.lag, own: c.cost });
-      back[f] = [];
-      for (const c of now) {
-        let best = Infinity, from = 0;
-        for (let p = 0; p < prev.length; p++) {
-          const q = prev[p];
-          let move = 0;
-          if (q.lag && c.lag) move = 1.2 * Math.abs(Math.log2(c.lag / q.lag));
-          else if (q.lag || c.lag) move = 0.12;
-          if (q.total + move < best) { best = q.total + move; from = p; }
-        }
-        c.total = best + c.own;
-        back[f].push(from);
-      }
-      options[f] = now;
-      prev = now;
-    }
-    let k = 0;
-    for (let i = 1; i < prev.length; i++) if (prev[i].total < prev[k].total) k = i;
+    let prev = NOTHING;
+    for (let f = 0; f < n; f++) prev = options[f] = weigh(prev, options[f]);
+    let k = cheapest(prev);
     for (let f = n - 1; f >= 0; f--) {
-      const lag = options[f][k].lag;
-      if (lag) semis[f] = toSemis(refine(x, startOf(f), lag));
-      k = back[f][k];
+      const c = options[f][k];
+      if (c.lag) semis[f] = toSemis(refine(x, startOf(f), c.lag));
+      k = c.from;
     }
     return semis;
   }
 
-  // Drops specks shorter than 60 ms and smooths single odd frames.
+  // Drops specks shorter than 60 ms, and short ones far away from the voice around them, which
+  // are usually other sounds in the room. Then smooths single odd frames.
   function tidy(s) {
     let from = -1;
     for (let i = 0; i <= s.length; i++) {
       const on = i < s.length && !Number.isNaN(s[i]);
       if (on && from < 0) from = i;
       if (!on && from >= 0) {
-        if (i - from < 3) s.fill(NaN, from, i);
+        if (i - from < 3 || (i - from < 8 && lonely(s, from, i))) s.fill(NaN, from, i);
         from = -1;
       }
     }
@@ -189,10 +217,25 @@
     }
   }
 
+  // Is this piece more than 9 semitones away from the rest of the voice, one second around it?
+  function lonely(s, from, to) {
+    const around = [];
+    for (let j = Math.max(0, from - 50); j < Math.min(s.length, to + 50); j++) {
+      if ((j < from || j >= to) && s[j] === s[j]) around.push(s[j]);
+    }
+    return around.length > 10 && Math.abs(median(Array.from(s.slice(from, to))) - median(around)) > 9;
+  }
+
   // ---- Live, one frame at a time ----
 
+  /*
+    Works like a whole recording: a frame is judged together with its neighbours. The
+    newest frames are still a guess, so the last half second is corrected as you go on.
+  */
+  const LOOK_BACK = 25;
+
   class LiveReader {
-    constructor() { this.room = []; this.recent = []; this.gate = -50; this.prev = 0; this.idle = 0; }
+    constructor() { this.room = []; this.recent = []; this.gate = -50; this.path = []; this.raw = []; }
 
     // Call with room sound before the start, so quiet noise is not drawn as a voice.
     learnRoom(db) {
@@ -209,31 +252,34 @@
       }
     }
 
-    // Reads the newest pitch in x, up to sample `end`. Returns semitones or NaN.
-    read(x, end) {
+    // Reads the newest frame of x, up to sample `end`, adds it to `semis` and corrects the ones before.
+    read(x, end, semis) {
       const at = end - SPAN;
-      if (at < 0 || loudness(x, end - 2 * HOP, 2 * HOP) < this.gate) return this.miss();
-      let best = null, bestCost = VOICED_LIMIT + (this.idle ? 0 : 0.1);
-      for (const c of candidates(x, at)) {
-        const jump = this.prev ? 0.35 * Math.abs(Math.log2(c.lag / this.prev)) : 0;
-        if (c.cost + jump < bestCost) { best = c; bestCost = c.cost + jump; }
+      const quiet = at < 0 || loudness(x, end - 2 * HOP, 2 * HOP) < this.gate;
+      const path = this.path, last = path[path.length - 1];
+      const now = weigh(last ? last.choices : NOTHING, quiet ? [] : candidates(x, at));
+      path.push({ at, choices: now });
+      if (path.length > LOOK_BACK) path.shift();
+      this.raw.push(NaN);
+      const n = this.raw.length;
+      let k = cheapest(now);
+      for (let i = path.length - 1; i >= 0; i--) {
+        const c = path[i].choices[k];
+        if (c.lag && c.semis === undefined) c.semis = toSemis(refine(x, path[i].at, c.lag));
+        this.raw[n - path.length + i] = c.lag ? c.semis : NaN;
+        k = c.from;
       }
-      if (!best) return this.miss();
-      this.prev = best.lag;
-      this.idle = 0;
-      return toSemis(refine(x, at, best.lag));
-    }
-
-    miss() {
-      if (++this.idle > 15) this.prev = 0;
-      return NaN;
+      const from = Math.max(0, n - LOOK_BACK - 55), clean = this.raw.slice(from);
+      tidy(clean);
+      for (let i = from ? 50 : 0; i < clean.length; i++) semis[from + i] = clean[i];
     }
   }
 
   // ---- Comparing two recordings ----
 
   const STEP = 2;                          // compare every 40 ms
-  const BAND = Math.round(0.8 / (STEP * FRAME_SEC));   // you may be up to 0.8 seconds early or late
+  const LATE = Math.round(1.6 / (STEP * FRAME_SEC));   // your whole take may start up to 1.6 seconds early or late
+  const BAND = Math.round(0.4 / (STEP * FRAME_SEC));   // after that, each part may be 0.4 seconds off
   const BEND = 0.12;                       // small cost for stretching time, so a wrong tune can't be bent to fit
   const FAR = 6;                           // a miss of 6 semitones or more counts as 6
 
@@ -258,7 +304,7 @@
         if (j < 0 || j >= m) continue;
         const a = r[i], b = u[j] - shift;
         const hasA = a === a, hasB = b === b;
-        const cost = hasA && hasB ? Math.min(Math.abs(a - b), FAR) / FAR : (hasA || hasB ? 0.5 : 0);
+        const cost = hasA && hasB ? Math.min(Math.abs(a - b), FAR) / FAR : (hasA || hasB ? 1 : 0);      // a voice where the other is silent
         let best, dir = 0;
         if (i === 0 && j === 0) best = 0;
         else {
@@ -288,12 +334,41 @@
   /*
     Match score, 0 to 100.
     1. Your whole line is moved up or down to sit on the original, so a high or low voice is fine.
-    2. The two are lined up in time, up to 0.8 seconds early or late.
+    2. The two are lined up in time. Starting late does not cost points, Timing shows that.
     3. The score is how much of the original's up and down your line follows.
        A flat voice follows none of it, so it gets about 0.
     4. Staying silent where the original has a voice lowers the score.
   */
   function matchScore(r, u) {
+    const late = lateness(r, u);
+    // Moves your line by the time you were late, then compares.
+    const moved = Array.from(r, (_, i) => (u[i + late] === undefined ? NaN : u[i + late]));
+    const found = scoreAt(r, moved);
+    if (!found) return null;
+    found.late = late;
+    found.pairs = found.pairs.map(([i, j]) => [i, j + late]).filter(p => p[1] >= 0 && p[1] < u.length);
+    return found;
+  }
+
+  // The delay, in steps, at which the two lines agree best.
+  function lateness(r, u) {
+    const level = list => median(list.filter(v => v === v));
+    const shift = level(u) - level(r);
+    let best = 0, least = Infinity;
+    for (let k = -LATE; k <= LATE; k++) {
+      let cost = 0;
+      for (let i = 0; i < r.length; i++) {
+        const a = r[i], b = u[i + k];
+        const hasA = a === a, hasB = b !== undefined && b === b;
+        cost += hasA && hasB ? Math.min(Math.abs(b - shift - a), FAR) / FAR : (hasA || hasB ? 1 : 0);
+      }
+      cost *= 1 + 0.004 * Math.abs(k);     // when it makes no difference, stay close to zero
+      if (cost < least) { least = cost; best = k; }
+    }
+    return best;
+  }
+
+  function scoreAt(r, u) {
     const rv = r.filter(v => v === v), uv = u.filter(v => v === v);
     if (rv.length < 8 || uv.length < 8) return null;
     let shift = median(uv) - median(rv), pairs;
@@ -319,7 +394,7 @@
     for (let i = 0; i < r.length; i++) if (hits[i]) { miss += sum[i] / hits[i]; covered++; }
     const follow = Math.max(0, 1 - (miss / covered) / Math.max(spread, 1));
     const cover = Math.min(1, covered / rv.length / 0.85);
-    return { score: Math.round(100 * follow * cover), shift };
+    return { score: Math.round(100 * follow * cover), shift, pairs };
   }
 
   // Gaps of 0.35 s or more between the first and the last sound.
@@ -408,12 +483,14 @@
     return {
       score: match.score,
       shift: match.shift,
+      late: match.late * STEP,             // in frames
+      pairs: match.pairs.map(([i, j]) => [i * STEP + firstFrame, j * STEP]),
       original: describe(original, firstFrame, to),
       yours: describe(yours),
     };
   }
 
-  const api = { RATE, HOP, FRAME_SEC, analyse, describe, compare, matchScore, LiveReader, LiveNumbers, loudness, median, percentile };
+  const api = { RATE, HOP, FRAME_SEC, analyse, describe, compare, matchScore, LiveReader, LiveNumbers, RUMBLE_HZ, RUMBLE_Q, cutRumble, loudness, median, percentile };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Pitch = api;
 })(typeof self !== 'undefined' ? self : this);
