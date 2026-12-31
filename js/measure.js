@@ -23,6 +23,28 @@
   }
 
   /*
+    How loud every moment is, from 0 to 1, for the colour of the path. The scale is the recording itself:
+    0 for its soft parts and 1 for its loud ones, the same from start to end. Evened out over about 0.2 s,
+    so it follows syllables and does not flicker. An even voice (less than 10 dB apart) stays mostly grey.
+  */
+  function levels(semis, db) {
+    const out = new Float32Array(semis.length), smooth = new Float32Array(semis.length);
+    for (let i = 0; i < out.length; i++) {
+      let sum = 0, all = 0;
+      for (let k = Math.max(0, i - 8); k <= i + 8 && k < out.length; k++) {
+        const w = Math.exp(-((k - i) ** 2) / 18) * (semis[k] === semis[k] ? 1 : 0.05);
+        sum += w * db[k]; all += w;
+      }
+      smooth[i] = sum / all;
+    }
+    const voiced = Array.from(smooth).filter((_, i) => semis[i] === semis[i]);
+    if (!voiced.length) return out;
+    const top = Pitch.percentile(voiced, 0.95), range = Math.max(10, Math.min(24, top - Pitch.percentile(voiced, 0.15)));
+    for (let i = 0; i < out.length; i++) out[i] = Math.max(0, Math.min(1, (smooth[i] - top) / range + 1)) ** 2;
+    return out;
+  }
+
+  /*
     Tune: the part of the original where you were less than one semitone off.
     A higher or lower voice is fine, because `shift` moves your line onto the original first.
     `pairs` says which moment of yours belongs to which moment of the original.
@@ -223,7 +245,7 @@
     return v.length < frames(1) ? null : { low: Pitch.percentile(v, 0.02), high: Pitch.percentile(v, 0.98) };
   }
 
-  const api = { phrases, tune, timing, longNotes, breath, range, offPath, standOut, sameStress };
+  const api = { phrases, tune, timing, longNotes, breath, range, offPath, standOut, sameStress, levels };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Measure = api;
 })(typeof self !== 'undefined' ? self : this);

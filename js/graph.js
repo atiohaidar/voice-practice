@@ -11,11 +11,14 @@
   const WIDEST = 0.25;       // and out: further than this, speech is only a grey block
   const LEAST = 14;          // semitones from the bottom to the top, at least
   const START = 18;          // the same while you speak without an original
+  const STEPS = 8;           // shades between a soft and a loud part
   const WEIGHT = Array.from({ length: 17 }, (_, i) => Math.exp(-((i - 8) ** 2) / 18));
 
   class Graph {
-    constructor(canvas) {
+    // `map` is the small picture of the whole recording under the graph.
+    constructor(canvas, map) {
       this.canvas = canvas;
+      this.map = map;
       this.ctx = canvas.getContext('2d');
       this.view = { at: 0 };
       this.zoom = 1;
@@ -30,10 +33,15 @@
       const css = getComputedStyle(document.documentElement);
       const get = (name, other) => css.getPropertyValue(name).trim() || other;
       this.c = {
-        original: get('--original', '#A9A9A0'), yours: get('--yours', '#2E5A4C'), off: get('--off', '#96620A'),
+        original: get('--original', '#A9A9A0'), loud: get('--loud', '#7A6FE6'), yours: get('--yours', '#2E5A4C'), off: get('--off', '#96620A'),
         text: get('--text', '#292925'), muted: get('--muted', '#6B6B64'),
-        border: get('--border', '#DADAD3'), surface: get('--surface', '#FCFCFA'),
+        border: get('--border', '#DADAD3'), surface: get('--surface', '#FCFCFA'), page: get('--bg', '#F4F4F0'),
       };
+      // From soft to loud: grey turns purple. Green and yellow already mean on and off the path.
+      const parts = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+      const soft = parts(this.c.original), loud = parts(this.c.loud);
+      this.shades = Array.from({ length: STEPS + 1 }, (_, k) => 'rgb(' + soft.map((v, i) => Math.round(v + (loud[i] - v) * k / STEPS)).join(',') + ')');
+      this.picture = null;
     }
 
     size() {
@@ -44,6 +52,7 @@
       this.canvas.width = Math.round(this.w * scale);
       this.canvas.height = Math.round(this.h * scale);
       this.ctx.setTransform(scale, 0, 0, scale, 0, 0);
+      this.picture = null;
     }
 
     // `semis` is the original line, `seconds` its length, `frame` the seconds per point.
@@ -55,6 +64,7 @@
       this.free = false;
       [this.lo, this.hi] = this.range(this.semis);
       this.view = { at: 0 };
+      this.picture = null;
     }
 
     // For speaking without an original: only your line, on an endless graph.
@@ -71,6 +81,7 @@
     endFree(yours, seconds) {
       this.free = false;
       this.seconds = seconds;
+      this.picture = null;
       const path = this.smooth(yours, 0, yours.length);
       this.tidy(path);
       const [lo, hi] = this.range(path.some(s => s === s) ? path : yours);
@@ -181,11 +192,12 @@
     }
 
     /*
-      `loud` makes the line thicker where the voice is louder. It is compared with the loudest
-      part of the same voice, so a quiet phone does not make everything thin.
+      `loud` makes the line thicker where the voice is louder, and the path also more purple. It is
+      compared with the same voice, so a quiet phone does not make everything thin. For the path this is
+      known for the whole recording (loud.level, 0 to 1), so the same colour is always equally loud.
       Sounds far below the voice get a thin line, so the room does not look like a person.
     */
-    line(semis, shift, width, loud, off, path, late = 0) {
+    line(semis, shift, width, loud, off, path, late = 0, edge = false) {
       const g = this.ctx;
       const from = Math.max(0, Math.floor((this.start + late) / this.frame) - 1);
       const to = Math.min(semis.length, Math.ceil((this.start + late + this.visible) / this.frame) + 1);
@@ -197,7 +209,7 @@
       const thick = i => {
         if (!loud) return width;
         const k = Math.max(0, Math.min(1, (loud.db[i] - loud.top + 24) / 24));
-        return width * (path ? 0.65 + 0.75 * k * k : 0.5 + 1.1 * k * k);
+        return width * (0.5 + 1.1 * k * k);
       };
       // One stroke goes on while the colour and the thickness stay the same, which keeps slow phones quick.
       let last = -9, px = 0, py = 0, size = 0, pen = '';
@@ -205,10 +217,11 @@
         const s = v[i - from];
         if (s !== s) continue;
         const x = this.x((i + 0.5) * this.frame - late), y = this.y(s - shift);
-        const joined = i - last <= skip, now = thick(i);
-        size = joined ? size + (now - size) * 0.2 : now;        // changes smoothly
-        const colour = path ? this.c.original : off && off[i] ? this.c.off : this.c.yours;
-        const wide = Math.round(size * 2) / 2, next = colour + wide;
+        const joined = i - last <= skip, shade = path ? this.shade(loud, i) : 0;
+        if (path) size = width * (0.6 + 0.85 * shade / STEPS);
+        else { const now = thick(i); size = joined ? size + (now - size) * 0.2 : now; }        // changes smoothly
+        const colour = edge ? this.c.surface : path ? this.shades[shade] : off && off[i] ? this.c.off : this.c.yours;
+        const wide = Math.round(size * 2) / 2 + (edge ? 3 : 0), next = colour + wide;
         if (next !== pen) {
           if (pen) g.stroke();
           g.beginPath();
@@ -222,6 +235,9 @@
       }
       if (pen) g.stroke();
     }
+
+    // 0 to STEPS: how loud this moment of the path is.
+    shade(loud, i) { return loud && loud.level ? Math.round(loud.level[i] * STEPS) || 0 : 0; }
 
     // A small arrow above the parts that stand out. Yellow and open where yours did not.
     marks(list, weak) {
@@ -300,7 +316,7 @@
     }
 
     // Dims what is outside the part you practise.
-    shade([from, to]) {
+    dim([from, to]) {
       const g = this.ctx, a = this.x(from), b = this.x(to);
       g.fillStyle = this.c.border;
       g.globalAlpha = 0.45;
@@ -318,6 +334,68 @@
       if (ring) { g.lineWidth = 2; g.strokeStyle = ring; g.stroke(); }
     }
 
+    ring(x, y, r) {
+      const g = this.ctx;
+      g.beginPath();
+      g.arc(x, y, r, 0, 2 * Math.PI);
+      g.lineWidth = 1.5;
+      g.strokeStyle = this.c.text;
+      g.stroke();
+    }
+
+    /*
+      The whole recording in one small picture, with the same heights and colours. Every column runs from
+      the lowest to the highest point of its moment. The frame is the part you see in the graph.
+    */
+    small() {
+      const map = this.map;
+      if (!map || this.free || !this.semis) return;
+      const box = map.getBoundingClientRect(), scale = window.devicePixelRatio || 1;
+      if (!box.width) return;
+      const w = box.width, h = box.height, v = this.view, own = !this.semis.length;
+      const semis = own ? v.yours : this.semis, loud = own ? null : v.loudOriginal;
+      if (!semis) return;
+      if (!this.picture || this.picture.of !== semis || this.picture.loud !== loud || this.picture.w !== w || this.picture.h !== h) {
+        const page = document.createElement('canvas');
+        page.width = map.width = Math.round(w * scale);
+        page.height = map.height = Math.round(h * scale);
+        const g = page.getContext('2d'), many = Math.floor(w), each = this.seconds / this.frame / many;
+        const y = s => 5 + (1 - Math.max(0, Math.min(1, (s - this.lo) / (this.hi - this.lo)))) * (h - 10);
+        g.scale(scale, scale);
+        for (let c = 0; c < many; c++) {
+          let lo = Infinity, hi = -Infinity, sum = 0, n = 0;
+          const from = Math.floor(c * each), to = Math.max(from + 1, Math.floor((c + 1) * each));
+          for (let i = from; i < to && i < semis.length; i++) {
+            const s = semis[i];
+            if (s !== s) continue;
+            lo = Math.min(lo, s); hi = Math.max(hi, s); sum += loud && loud.level ? loud.level[i] : 0; n++;
+          }
+          if (!n) continue;
+          g.fillStyle = own ? this.c.yours : this.shades[Math.round(sum / n * STEPS)];
+          g.fillRect(c * w / many, y(hi) - 1.25, w / many + 0.3, y(lo) - y(hi) + 2.5);
+        }
+        this.picture = { page, of: semis, loud, w, h };
+      }
+      const g = map.getContext('2d'), x = t => t / this.seconds * w;
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      g.clearRect(0, 0, map.width, map.height);
+      g.drawImage(this.picture.page, 0, 0);
+      g.setTransform(scale, 0, 0, scale, 0, 0);
+      const a = x(this.start), b = Math.max(a + 6, x(this.start + this.visible));
+      g.fillStyle = this.c.page;
+      g.globalAlpha = 0.7;
+      if (v.part) { g.fillRect(0, 0, x(v.part[0]), h); g.fillRect(x(v.part[1]), 0, w, h); }
+      g.globalAlpha = 1;
+      g.strokeStyle = this.c.text;
+      g.lineWidth = 1.5;
+      g.beginPath();
+      const left = Math.min(a, w - 6) + 1, wide = Math.min(b, w) - left - 1;
+      if (g.roundRect) g.roundRect(left, 1, wide, h - 2, 4); else g.rect(left, 1, wide, h - 2);
+      g.stroke();
+      g.fillStyle = this.c.text;
+      g.fillRect(Math.max(0, Math.min(w - 2, x(v.at || 0) - 1)), 1, 2, h - 2);
+    }
+
     /*
       view.at     the moment to look at, in seconds
       view.now    draws the "now" line there
@@ -326,7 +404,8 @@
       view.off    for every point of your line, 1 when it is off the path
       view.marks  the parts of the path that stand out, view.weak says which of them yours missed
       view.hint   where to go: { up, much }
-      view.loud, view.loudOriginal   { db, top } of each line, for its thickness
+      view.loud   { db, top } of your line, for its thickness
+      view.loudOriginal   { level } of the path, for its thickness and colour
     */
     draw(view) {
       if (view) this.view = view;
@@ -341,7 +420,7 @@
       g.rect(LEFT - 8, 0, this.inner + 16, this.h);
       g.clip();
       this.levels();
-      if (v.part && v.part[1] - v.part[0] < this.seconds - 0.05) this.shade(v.part);
+      if (v.part && v.part[1] - v.part[0] < this.seconds - 0.05) this.dim(v.part);
       if (v.eyes) this.eyes(v.eyes);
       if (this.semis.length) this.line(this.semis, 0, 13, v.loudOriginal, null, true);
       if (v.now) {
@@ -353,12 +432,19 @@
         g.lineTo(x, this.h - BOTTOM + 8);
         g.stroke();
       }
-      if (v.yours && this.lo !== null) this.line(v.yours, v.shift || 0, 4, v.loud, v.off, false, v.late);
+      if (v.yours && this.lo !== null) {
+        if (this.semis.length) this.line(v.yours, v.shift || 0, 4, v.loud, null, false, v.late, true);      // a light edge, to see it on purple
+        this.line(v.yours, v.shift || 0, 4, v.loud, v.off, false, v.late);
+      }
       let spot = this.h / 2;
       if (v.now) {
         const i = Math.floor(v.at / this.frame);
         const s = this.semis[i];
-        if (s === s && s !== undefined) this.dot(this.x(v.at), this.y(s), 6, this.c.surface, this.c.muted);
+        if (s === s && s !== undefined) {
+          const loud = v.loudOriginal, k = loud && loud.level ? loud.level[i] : 0;
+          this.dot(this.x(v.at), this.y(s), 6 + 7 * k, k > 0.02 ? this.shades[this.shade(loud, i)] : this.c.surface, this.c.surface);
+          this.ring(this.x(v.at), this.y(s), 7 + 7 * k);
+        }
         if (v.yours && this.lo !== null) {
           let j = v.yours.length - 1;
           while (j > v.yours.length - 6 && v.yours[j] !== v.yours[j]) j--;
@@ -378,6 +464,7 @@
       g.font = '13px "IBM Plex Mono", ui-monospace, monospace';
       g.textAlign = 'right';
       g.fillText(this.free ? clock(v.at || 0) : (v.now || !this.whole ? clock(v.at || 0) + ' / ' : '') + clock(this.seconds), this.w - SIDE, this.h - 15);
+      this.small();
     }
   }
 

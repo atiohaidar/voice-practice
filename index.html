@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500&family=Nunito:wght@700;800&display=swap">
-  <link rel="stylesheet" href="style.css?v=13">
+  <link rel="stylesheet" href="style.css?v=15">
 </head>
 <body>
   <main id="app" data-step="upload">
@@ -43,6 +43,10 @@
             <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6.5" width="12.5" height="11" rx="2.5"/><path d="M15.5 11l5-3v8l-5-3"/></svg>
             Camera
           </button>
+          <button type="button" class="button primary" id="use-laptop" hidden>
+            <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="10" rx="1.5"/><path d="M2.5 18.5h19"/></svg>
+            Laptop sound
+          </button>
         </div>
         <input id="file" class="unseen" type="file" accept="audio/*,video/*">
         <label class="button quiet" for="file">Upload a voice to match</label>
@@ -60,7 +64,11 @@
     </section>
 
     <div class="under" id="under" hidden>
-      <input id="seek" class="seek" type="range" min="0" max="1" step="0.01" value="0" aria-label="Move along the recording" hidden>
+      <div class="whole" id="whole" hidden>
+        <canvas id="map" aria-hidden="true"></canvas>
+        <input id="seek" type="range" min="0" max="1" step="0.1" value="0" aria-label="Move along the recording">
+      </div>
+      <button type="button" class="rate" id="rate" hidden>Speed 1×</button>
       <div class="zoom" role="group" aria-label="Zoom">
         <button type="button" id="zoom-out" aria-label="Zoom out"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 10h11"/></svg></button>
         <button type="button" id="zoom-in" aria-label="Zoom in"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 10h11M10 4.5v11"/></svg></button>
@@ -73,12 +81,6 @@
       <input id="part-from" type="range" min="0" step="0.1" value="0">
       <label for="part-to">To <output id="part-to-time"></output></label>
       <input id="part-to" type="range" min="0" step="0.1" value="0">
-      <fieldset>
-        <legend>Speed</legend>
-        <label><input type="radio" name="rate" value="1" checked> Normal</label>
-        <label><input type="radio" name="rate" value="0.75"> Slower</label>
-        <label><input type="radio" name="rate" value="0.5"> Half</label>
-      </fieldset>
     </section>
 
     <ul class="legend" id="legend" hidden>
@@ -153,11 +155,11 @@
     </section>
   </main>
 
-  <script src="js/pitch.js?v=13"></script>
-  <script src="js/measure.js?v=13"></script>
-  <script src="js/graph.js?v=13"></script>
-  <script src="js/mic.js?v=13"></script>
-  <script src="js/eyes.js?v=13"></script>
-  <script src="js/app.js?v=13"></script>
+  <script src="js/pitch.js?v=15"></script>
+  <script src="js/measure.js?v=15"></script>
+  <script src="js/graph.js?v=15"></script>
+  <script src="js/mic.js?v=15"></script>
+  <script src="js/eyes.js?v=15"></script>
+  <script src="js/app.js?v=15"></script>
 </body>
 </html>

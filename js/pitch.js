@@ -290,6 +290,9 @@
       }
     }
 
+    // The first n samples of x were thrown away.
+    forget(n) { for (const p of this.path) p.at -= n; }
+
     // Reads the newest frame of x, up to sample `end`, adds it to `semis` and corrects the ones before.
     read(x, end, semis) {
       const at = end - SPAN;
@@ -498,11 +501,15 @@
 
   // Keeps those numbers ready while you speak.
   class LiveNumbers {
-    constructor() { this.db = []; this.vowels = new Vowels(); }
+    constructor() { this.db = []; this.vowels = new Vowels(); this.gone = 0; }
+
+    // The first n samples of x were thrown away.
+    forget(n) { this.gone += n; this.vowels.done -= n; }
 
     // x holds n samples so far.
     add(x, n) {
-      while (this.db.length * HOP + 1.5 * HOP <= n) this.db.push(loudness(x, this.db.length * HOP - HOP / 2, 2 * HOP));
+      const at = () => this.db.length * HOP - this.gone;
+      while (at() + 1.5 * HOP <= n) this.db.push(loudness(x, at() - HOP / 2, 2 * HOP));
       this.vowels.add(x, n);
     }
 
