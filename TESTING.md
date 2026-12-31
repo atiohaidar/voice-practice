@@ -16,6 +16,9 @@ Not tested yet: a real microphone, a real camera, and Chrome on an Android phone
 | Long notes | Long straight notes by professionals (VocalSet) | At least 9 in 10 called steady. No recordings labelled "shaky" were found |
 | Colour and hints while matching | 4 real recordings copied in a higher voice, 0 to 1 s late (FLEURS) | 0 to 2% wrongly shown as off the path, no wrong hints. With 1.5 s made too high, "Lower" came up in both tests |
 | Graph, heights stay put | 30 and 45 seconds played from start to end, and 146 seconds moved through, at 4 zoom levels | The same height of the voice stays on the same place: moved 0 pixels. Without an original, the heights widened in 3 of 60 recordings, once each |
+| Colour of loud and soft parts | 50 Indonesian recordings (FLEURS) | 46% grey, 33% between, 22% purple. The same file made 14 dB quieter gets almost the same colours (at most 9% of the scale off). It shows loudness, not which words are stressed |
+| Slower playback | Steps of known height, recorded as they come out of the browser (Chromium) | Height changes by less than 0.02 semitone at 0.75× and 0.5×. The marker is at most 0.03 s off. A copy at half speed scores 99 against the slowed path, and 54 against the normal one |
+| Small picture of the recording | Press, drag past the end, arrow keys, and press while playing, at phone and computer size | All went to the right moment |
 | Strong parts, stressed words | 326 English sentences with labelled emphasis, one speaker (EMNS) | Not reliable: a mark is on an emphasised word 43% of the time, by chance 29%. Even with 16 properties of the sound, the surest marks reached about 50% |
 | Strong parts, yours next to the original | 90 Indonesian recordings (FLEURS), copied in another voice, room and loudness | Wrongly called weaker: 2%. Made weaker on purpose: noticed in 83% |
 | Timing | One recording, moved by 0 to 1.3 s | Exact in the calculation. In the browser about 0.2 s off |

@@ -13,7 +13,7 @@
   const LONGEST = 10 * 60;           // seconds
   const PRIVATE = 'Your voice and picture stay in this browser. They are not sent anywhere.';
 
-  const graph = new Graph($('graph'));
+  const graph = new Graph($('graph'), $('map'));
   const audio = new Audio();
   audio.preload = 'auto';
 
@@ -47,6 +47,8 @@
     $('legend-yours').textContent = match ? 'You, on the path' : 'Your voice';
     $('legend-off').hidden = !match || line;
     $('legend-strong').hidden = !match || !original || !original.marks.length;
+    $('legend-loud').textContent = match ? 'Thicker and purple is louder' : 'Thicker is louder';
+    $('legend-loud').classList.toggle('coloured', match);
     $('legend-looking').hidden = !(camera && end && result && result.eyes);
     $('play').hidden = !line;
     $('match').hidden = !(line || end);
@@ -56,7 +58,7 @@
     $('more').hidden = !(live || line);
     showMore();
     $('live-eye-part').hidden = !camera;
-    $('choose').hidden = !line;
+    $('choose').hidden = $('rate').hidden = !line;
     $('part').hidden = !(line && choosing);
     $('home').hidden = !(line || end || past);
     $('home').textContent = past ? 'Back' : 'Start over';
@@ -108,7 +110,7 @@
       if (mine !== job) return;
       if (!hasVoice(a)) throw new Error('no-voice');
       original = trim(a);
-      original.loud = loudness(original.semis, original.db);
+      original.loud = { ...loudness(original.semis, original.db), level: Measure.levels(original.semis, original.db) };
       original.marks = Measure.standOut(original);
       if (audio.src) URL.revokeObjectURL(audio.src);
       audio.src = URL.createObjectURL(file);
@@ -118,6 +120,7 @@
       part = { from: 0, to: original.seconds, rate: 1 };
       choosing = about = false;
       setPart();
+      setRate(1);
       backToLine();
       say(cut ? 'This file is long, so only the first 10 minutes are used.' : '');
     } catch (error) {
@@ -177,9 +180,16 @@
     $('part-to').value = part.to;
     $('part-from-time').textContent = clock(part.from);
     $('part-to-time').textContent = clock(part.to);
-    for (const r of document.getElementsByName('rate')) r.checked = Number(r.value) === part.rate;
-    audio.playbackRate = part.rate;          // browsers keep the height of the voice when it is slowed down
     if (about) tellFile();
+  }
+
+  // One button goes through the speeds. It is for listening and for matching, all of it or a part.
+  const RATES = [1, 0.75, 0.5];
+  function setRate(rate) {
+    part.rate = rate;
+    audio.preservesPitch = audio.webkitPreservesPitch = true;       // slower, but not lower
+    audio.defaultPlaybackRate = audio.playbackRate = rate;
+    $('rate').textContent = 'Speed ' + rate + '×';
   }
 
   // For the thickness of a line: how loud each moment is, and how loud the voice gets.
@@ -211,7 +221,7 @@
       semis: take(original.semis, 1), db: take(original.db, 1), sounding: take(original.sounding, 1),
       fine: take(original.fine, 2), count, seconds: count * FRAME,
     };
-    cut.loud = { db: cut.db, top: original.loud.top };
+    cut.loud = { level: take(original.loud.level, 1) };
     cut.marks = original.marks.filter(m => m >= a && m < a + length).map(m => Math.floor((m - a) / rate));
     return cut;
   }
@@ -303,7 +313,7 @@
     if (take !== t) return;
     if (match || t.eyes) {
       if (camera) scrollTo(0, 0);      // the numbers and the picture are at the top, by the lens
-      if (match) say('Follow the path with your voice.');
+      if (match) say('Follow the path with your voice.' + (part.rate < 1 ? ' It goes at ' + part.rate + '× speed.' : ''));
       for (const n of ['3', '2', '1']) {
         $('count').hidden = false;
         $('count').textContent = n;
@@ -773,31 +783,38 @@
     choosing = !choosing;
     $('choose').setAttribute('aria-expanded', choosing);
     $('choose').textContent = choosing ? 'Use all of it' : 'Practise a part';
-    if (!choosing) { pause(); part = { from: 0, to: original.seconds, rate: 1 }; setPart(); }
+    if (!choosing) { pause(); part = { from: 0, to: original.seconds, rate: part.rate }; setPart(); }
     $('part').hidden = !choosing;
     look(part.from);
   });
   $('part-from').addEventListener('input', e => movePart('from', Number(e.target.value)));
   $('part-to').addEventListener('input', e => movePart('to', Number(e.target.value)));
-  for (const r of document.getElementsByName('rate')) r.addEventListener('change', () => { part.rate = Number(r.value); audio.playbackRate = part.rate; });
+  $('rate').addEventListener('click', () => setRate(RATES[(RATES.indexOf(part.rate) + 1) % RATES.length]));
   $('file').addEventListener('change', e => { openFile(e.target.files[0]); e.target.value = ''; });
   $('play').addEventListener('click', play);
   $('match').addEventListener('click', () => start(mode));
   $('stop').addEventListener('click', finish);
   $('more').addEventListener('click', toggleMore);
   $('home').addEventListener('click', home);
-  $('seek').addEventListener('input', e => {
-    const t = Number(e.target.value);
-    if (step === 'line' && !audio.paused) audio.currentTime = original.skip + t;
+  function goTo(t) {
+    if (step === 'line' && !audio.paused) audio.currentTime = original.skip + Math.max(0, Math.min(original.seconds, t));
     look(t);
-  });
+  }
+
+  // The small picture of the whole recording: press or drag on it. The slider in it is for the keyboard.
+  $('seek').addEventListener('input', e => goTo(Number(e.target.value)));
+  let sliding = false;
+  const slide = e => { const box = $('map').getBoundingClientRect(); goTo((e.clientX - box.left) / box.width * graph.seconds); };
+  $('whole').addEventListener('pointerdown', e => { sliding = true; $('whole').setPointerCapture(e.pointerId); slide(e); });
+  $('whole').addEventListener('pointermove', e => { if (sliding) slide(e); });
+  for (const end of ['pointerup', 'pointercancel']) $('whole').addEventListener(end, () => { sliding = false; });
 
   // Zoom: the buttons, two fingers, or Ctrl and the mouse wheel.
   function zoom(times) {
     const open = graph.zoomBy(times);
     $('zoom-in').disabled = !open.closer;
     $('zoom-out').disabled = !open.wider;
-    $('seek').hidden = !(step === 'line' || step === 'result') || graph.whole;
+    $('whole').hidden = !(step === 'line' || step === 'result') || graph.whole;
     if (times !== 1) graph.draw();
   }
   $('zoom-in').addEventListener('click', () => zoom(1.5));
