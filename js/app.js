@@ -708,6 +708,9 @@
 
   // ---- Practice history, only in this browser ----
 
+  // Since this moment one big miss costs less, so earlier scores are not comparable. They get their own line.
+  const NEW_SCORE = Date.parse('2026-12-31T02:11:27Z');
+
   function history() {
     try { return JSON.parse(localStorage.getItem('practice')) || []; } catch (_) { return []; }
   }
@@ -724,7 +727,8 @@
     for (const p of history()) {
       const day = new Date(p.at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
       const what = p.name + (p.part ? ', ' + clock(p.part[0]) + ' to ' + clock(p.part[1]) : '') + (p.rate < 1 ? ', slower' : '');
-      const id = day + '\n' + what, g = groups.get(id) || { day, what, best: 0, tries: 0 };
+      const old = p.at < NEW_SCORE;
+      const id = day + '\n' + what + '\n' + old, g = groups.get(id) || { day, what, old, best: 0, tries: 0 };
       g.best = Math.max(g.best, p.score);
       g.tries++;
       groups.delete(id);
@@ -734,7 +738,7 @@
       const li = document.createElement('li'), name = document.createElement('span'), best = document.createElement('strong'), more = document.createElement('small');
       name.textContent = g.what;
       best.textContent = 'Best ' + g.best + '%';
-      more.textContent = g.day + ', ' + g.tries + (g.tries === 1 ? ' try' : ' tries');
+      more.textContent = g.day + ', ' + g.tries + (g.tries === 1 ? ' try' : ' tries') + (g.old ? ', scored with the old, stricter rule' : '');
       li.append(name, best, more);
       return li;
     }));
