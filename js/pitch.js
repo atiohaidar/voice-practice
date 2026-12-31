@@ -102,20 +102,52 @@
   const RUMBLE_HZ = 75;
   const RUMBLE_Q = [0.5412, 1.3066];
 
+  // Lets through what is above (side 1) or below (side -1) hz, one sample at a time.
+  function filter(side, hz, q) {
+    const w = 2 * Math.PI * hz / RATE, c = Math.cos(w);
+    const a = Math.sin(w) / (2 * q), all = 1 + a;
+    const b0 = (1 + side * c) / 2 / all, a1 = -2 * c / all, a2 = (1 - a) / all;
+    let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+    return x => {
+      const y = b0 * (x - side * 2 * x1 + x2) - a1 * y1 - a2 * y2;
+      x2 = x1; x1 = x;
+      y2 = y1; y1 = y;
+      return y;
+    };
+  }
+
   function cutRumble(x) {
-    const w = 2 * Math.PI * RUMBLE_HZ / RATE, c = Math.cos(w);
     for (const q of RUMBLE_Q) {
-      const a = Math.sin(w) / (2 * q), all = 1 + a;
-      const b0 = (1 + c) / 2 / all, a1 = -2 * c / all, a2 = (1 - a) / all;
-      let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
-      for (let i = 0; i < x.length; i++) {
-        const y = b0 * (x[i] - 2 * x1 + x2) - a1 * y1 - a2 * y2;
-        x2 = x1; x1 = x[i];
-        y2 = y1; y1 = y;
-        x[i] = y;
-      }
+      const pass = filter(1, RUMBLE_HZ, q);
+      for (let i = 0; i < x.length; i++) x[i] = pass(x[i]);
     }
     return x;
+  }
+
+  // Loudness every 10 ms of only the part of the voice where vowels stand out (500 to 3000 Hz).
+  // Syllables rise and fall more clearly there than in the whole sound.
+  class Vowels {
+    constructor() {
+      this.fine = [];
+      this.high = filter(1, 500, Math.SQRT1_2);
+      this.low = filter(-1, 3000, Math.SQRT1_2);
+      this.blocks = [0];                    // energy of every 5 ms, after one empty block
+      this.done = 0;
+    }
+
+    // x holds n samples so far.
+    add(x, n) {
+      const size = HOP / 4;
+      for (; this.done + size <= n; this.done += size) {
+        let s = 0;
+        for (let i = this.done; i < this.done + size; i++) { const v = this.low(this.high(x[i])); s += v * v; }
+        this.blocks.push(s);
+      }
+      const b = this.blocks;
+      for (let k = 2 * this.fine.length; k + 3 < b.length; k += 2) {
+        this.fine.push(10 * Math.log10((b[k] + b[k + 1] + b[k + 2] + b[k + 3]) / HOP + 1e-10));
+      }
+    }
   }
 
   function loudness(x, at, n) {
@@ -138,8 +170,10 @@
     const count = Math.max(1, Math.floor(x.length / HOP));
     const db = new Float32Array(count);
     for (let f = 0; f < count; f++) db[f] = loudness(x, f * HOP - HOP / 2, 2 * HOP);
-    const fine = new Float32Array(count * 2);      // loudness every 10 ms, for counting beats
-    for (let f = 0; f < fine.length; f++) fine[f] = loudness(x, (f - 0.5) * HOP / 2, HOP);
+    const vowels = new Vowels();                   // for counting beats
+    vowels.add(x, x.length);
+    while (vowels.fine.length < count * 2) vowels.fine.push(-100);
+    const fine = Float32Array.from(vowels.fine.slice(0, count * 2));
     const sounding = notSilent(db);
 
     const options = new Array(count);
@@ -419,7 +453,7 @@
     for each second of sound, pauses left out.
   */
   function beats(a, from, to) {
-    const DIP = 2;                         // a beat ends when the sound drops by 2 dB
+    const DIP = 2;                         // a beat ends when the vowels drop by 2 dB
     const at = i => (a.fine[i - 1] + a.fine[i] + a.fine[i + 1]) / 3;
     const hasTone = i => {
       const f = i >> 1;
@@ -458,24 +492,24 @@
 
   // Keeps those numbers ready while you speak.
   class LiveNumbers {
-    constructor() { this.db = []; this.fine = []; }
+    constructor() { this.db = []; this.vowels = new Vowels(); }
 
     // x holds n samples so far.
     add(x, n) {
       while (this.db.length * HOP + 1.5 * HOP <= n) this.db.push(loudness(x, this.db.length * HOP - HOP / 2, 2 * HOP));
-      while (this.fine.length * HOP / 2 + HOP / 2 <= n) this.fine.push(loudness(x, (this.fine.length - 0.5) * HOP / 2, HOP));
+      this.vowels.add(x, n);
     }
 
     now() { return this.db.length ? this.db[this.db.length - 1] : -100; }
 
     read(semis) {
-      const count = Math.min(this.db.length, semis.length, this.fine.length >> 1);
+      const count = Math.min(this.db.length, semis.length, this.vowels.fine.length >> 1);
       if (count < 10) return null;
       const db = this.db.slice(0, count);
       // A live pitch arrives one frame late, and is cleaned like a finished recording.
       semis = Float32Array.from({ length: count }, (_, i) => (i + 1 < semis.length ? semis[i + 1] : NaN));
       tidy(semis);
-      return describe({ semis, db, fine: this.fine, sounding: notSilent(db), count });
+      return describe({ semis, db, fine: this.vowels.fine, sounding: notSilent(db), count });
     }
   }
 
