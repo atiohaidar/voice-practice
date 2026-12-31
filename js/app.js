@@ -15,8 +15,6 @@
   const PRIVATE = 'Your voice and picture stay in this browser. They are not sent anywhere.';
 
   const graph = new Graph($('graph'), $('map'));
-  const audio = new Audio();
-  audio.preload = 'auto';
 
   let original = null;               // { semis, raw, db, fine, sounding, count, seconds, skip }
   let aim = null;                    // the part of the original to follow, maybe slowed down
@@ -115,9 +113,8 @@
       original = trim(a);
       original.loud = { ...loudness(original.semis, original.db), level: Measure.levels(original.semis, original.db), soft: Float32Array.from(Measure.evened(original.db)) };
       original.marks = Measure.standOut(original);
-      original.file = file;
-      if (audio.src) URL.revokeObjectURL(audio.src);
-      audio.src = URL.createObjectURL(file);
+      const heard = original;
+      heard.full = Stretch.read(file, LONGEST).then(x => { heard.ready = true; return x; }, () => null);
       $('file-name').textContent = file.name;
       part = { from: 0, to: original.seconds, rate: 1 };
       choosing = about = false;
@@ -208,10 +205,8 @@
   const RATES = [1, 0.75, 0.5];
   function setRate(rate) {
     part.rate = rate;
-    audio.preservesPitch = audio.webkitPreservesPitch = true;       // slower, but not lower
-    audio.defaultPlaybackRate = audio.playbackRate = rate;
     $('rate').textContent = 'Speed ' + rate + '×';
-    if (loop) { pause(); play(); }
+    if (sounding) { pause(); play(); }
   }
 
   // For the thickness of a line: how loud each moment is, and how loud the voice gets.
@@ -247,84 +242,139 @@
   }
 
   /*
-    Two ways to play. The whole recording plays from the file. A part of up to 20 seconds is cut out and
-    slowed down here, because a file can't repeat half a second without a gap or a click.
+    The sound is played from the same samples as the line is drawn from, never from the file itself:
+    after a jump in an MP3 a browser only guesses where it is, and can be a second away.
+    The sound is laid out a few seconds ahead. `plan` says which moment comes out when, so the marker
+    follows what you hear.
   */
-  let loop = null;                   // the part that repeats: { src, start, long }, or {} while it is made
+  let sounding = null;               // what plays now: { gain, plan: [{ at, end, from, rate }], ... }
   let speaker = null;
-  const playing = () => !audio.paused || !!loop;
+  let resting = null;
+  const playing = () => !!sounding;
+  const AHEAD = 3, PIECE = 1.5;      // seconds
 
   function play() {
     if (playing()) return pause();
     const long = part.to - part.from;
     if (place < part.from || place > part.to - Math.min(0.1, long / 5)) place = part.from;
     $('play').textContent = 'Pause';
-    if (choosing && long <= 20) repeat(); else playFile();
+    sound();
   }
 
-  function playFile() {
-    audio.currentTime = original.skip + place;
-    audio.play().then(follow).catch(error => {
-      if (error.name === 'AbortError') return;          // paused before it began
-      pause();
-      say('This file can’t be played in this browser, but you can still match it.', true);
-    });
-  }
-
-  async function repeat() {
-    const mine = loop = {};
+  async function sound() {
+    const mine = sounding = { plan: [], last: -1, sources: [], note: $('note').textContent };
+    clearTimeout(resting);
+    if (navigator.audioSession) navigator.audioSession.type = 'playback';     // an iPhone on silent still plays
     if (!speaker) speaker = new (window.AudioContext || window.webkitAudioContext)();
-    speaker.resume();
-    if (!original.full) original.full = Stretch.read(original.file).catch(() => null);
-    const sound = await Promise.race([original.full, new Promise(r => setTimeout(() => r(null), 1500))]);
-    if (loop !== mine) return;
-    if (!sound) { loop = null; playFile(); return; }        // a long file may still be opening
-    const x = Stretch.cut(sound, original.skip + part.from, original.skip + part.to, part.rate);
-    const buffer = speaker.createBuffer(1, x.length, Stretch.RATE);
-    buffer.getChannelData(0).set(x);
-    mine.long = x.length / Stretch.RATE;
-    mine.src = speaker.createBufferSource();
-    mine.src.buffer = buffer;
-    mine.src.loop = true;
-    mine.src.connect(speaker.destination);
-    const into = Math.max(0, Math.min(mine.long - 0.01, (place - part.from) / part.rate)), at = speaker.currentTime + 0.02;
-    mine.src.start(at, into);
-    mine.start = at - into;
+    const awake = speaker.resume();
+    if (!original.ready) say('Getting the sound ready.');
+    const [x] = await Promise.all([original.full, awake]).catch(() => [null]);
+    if (sounding !== mine) return;
+    if (!x) {
+      pause();
+      say('This sound can’t be played in this browser, but you can still match it.', true);
+      return;
+    }
+    if ($('note').textContent === 'Getting the sound ready.') say(mine.note);
+    mine.gain = speaker.createGain();
+    mine.gain.connect(speaker.destination);
+    mine.x = x;
+    mine.next = speaker.currentTime + 0.03;
+    const long = part.to - part.from;
+    if (choosing && long <= 20) {                  // short: one piece that repeats by itself
+      const y = Stretch.cut(x, original.skip + part.from, original.skip + part.to, part.rate);
+      const src = lay(mine, y, mine.next, (place - part.from) / part.rate, true);
+      mine.loop = src.buffer.duration;
+      mine.start = mine.next - Math.min(mine.loop - 0.01, (place - part.from) / part.rate);
+    } else {
+      mine.at = place;
+      fill(mine);
+      mine.timer = setInterval(() => fill(mine), 300);
+    }
     follow();
   }
 
-  function pause() {
-    audio.pause();
-    if (loop) {
-      if (loop.src) loop.src.stop();
-      loop = null;
-      speaker.suspend();
+  function lay(s, y, at, into, loop) {
+    const buffer = speaker.createBuffer(1, Math.max(1, y.length), Stretch.RATE), src = speaker.createBufferSource();
+    buffer.getChannelData(0).set(y);
+    src.buffer = buffer;
+    src.loop = loop;
+    src.connect(s.gain);
+    s.sources.push(src);
+    src.onended = () => s.sources.splice(s.sources.indexOf(src), 1);
+    src.start(at, Math.min(into, buffer.duration - 0.01));
+    return src;
+  }
+
+  // Lays the next pieces of a long sound. They overlap for 5 ms with the same sound, so no seam is heard.
+  function fill(s) {
+    const R = Stretch.RATE, over = 160;
+    if (s.next < speaker.currentTime) s.next = speaker.currentTime + 0.03;         // the page was held up
+    while (!s.done && s.next < speaker.currentTime + AHEAD) {
+      if (!s.stream) {
+        s.stream = Stretch.stream(s.x, Math.round((original.skip + s.at) * R), Math.min(s.x.length, Math.round((original.skip + part.to) * R)), part.rate);
+        s.given = 0;
+        s.rest = new Float32Array(0);
+      }
+      const fresh = s.stream.next(Math.round(PIECE * R) + over - s.rest.length);
+      const y = new Float32Array(s.rest.length + fresh.length);
+      y.set(s.rest);
+      y.set(fresh, s.rest.length);
+      const end = s.given + y.length >= s.stream.count, keep = end ? 0 : over;
+      s.rest = y.slice(y.length - keep);
+      for (let i = 0; i < over && i < y.length; i++) { y[i] *= i / over; y[y.length - 1 - i] *= i / over; }
+      lay(s, y, s.next, 0, false);
+      const many = y.length - keep, from = s.at + s.given / R * part.rate;
+      s.plan.push({ at: s.next, end: s.next + many / R, from, rate: part.rate });
+      s.next += many / R;
+      s.given += many;
+      if (end) {
+        s.stream = null;
+        s.at = part.from;
+        s.done = !choosing;                        // a part repeats until you press Pause
+      }
     }
+  }
+
+  function pause() {
+    const s = sounding;
+    sounding = null;
     $('play').textContent = 'Play';
+    if (!s) return;
+    clearInterval(s.timer);
+    if ($('note').textContent === 'Getting the sound ready.') say(s.note);
+    if (s.gain) {
+      const now = speaker.currentTime;
+      s.gain.gain.setValueAtTime(1, now);
+      s.gain.gain.linearRampToValueAtTime(0, now + 0.01);
+      for (const src of s.sources) src.stop(now + 0.02);
+      setTimeout(() => s.gain.disconnect(), 60);
+    }
+    clearTimeout(resting);
+    resting = setTimeout(() => { if (!sounding) speaker.suspend(); }, 1000);
+  }
+
+  // The moment on the speaker's clock that you hear now, counting the delay to the speaker or headphones.
+  function hearing(s) {
+    const now = speaker.currentTime, stamp = speaker.getOutputTimestamp ? speaker.getOutputTimestamp() : null;
+    let t = stamp && stamp.performanceTime > 0 ? stamp.contextTime + (performance.now() - stamp.performanceTime) / 1000 : NaN;
+    if (!(t > now - 1 && t <= now + 0.02)) t = now - (speaker.outputLatency || speaker.baseLatency || 0);
+    return s.last = Math.max(s.last, t);           // never a step back
   }
 
   function follow() {
-    if (!playing() || step !== 'line') return;
-    if (loop) {
-      if (!loop.src) return;
-      const heard = Math.max(0, speaker.currentTime - (speaker.outputLatency || speaker.baseLatency || 0) - loop.start);
-      look(part.from + heard % loop.long * part.rate);
-    } else {
-      const t = audio.currentTime - original.skip;
-      if (t >= part.to || audio.ended) {
-        if (!choosing) { pause(); look(part.from); return; }
-        audio.currentTime = original.skip + part.from;       // the part repeats until you press Pause
-        if (audio.ended) audio.play().catch(pause);
-      }
-      look(t);
+    const s = sounding;
+    if (!s || !s.gain || step !== 'line') return;
+    const t = hearing(s);
+    if (s.loop) look(part.from + Math.max(0, t - s.start) % s.loop * part.rate);
+    else {
+      while (s.plan.length > 1 && t >= s.plan[0].end) s.plan.shift();
+      const p = s.plan[0];
+      if (s.done && s.plan.length === 1 && t >= p.end) { pause(); look(part.from); return; }
+      look(p.from + Math.max(0, Math.min(p.end, t) - p.at) * p.rate);
     }
     requestAnimationFrame(follow);
   }
-  audio.addEventListener('ended', () => {
-    if (step !== 'line' || !original) return;
-    if (choosing) { audio.currentTime = original.skip + part.from; audio.play().then(follow).catch(pause); }
-    else { pause(); look(part.from); }
-  });
 
   // ---- Speak ----
 
@@ -335,6 +385,7 @@
     if (how === 'match') aim = cutPart();
     const match = how === 'match', camera = how === 'camera', laptop = how === 'laptop';
     pause();
+    if (navigator.audioSession) navigator.audioSession.type = 'auto';
     for (const id of ['match', 'use-voice', 'use-camera', 'use-laptop']) $(id).disabled = true;
     say(laptop ? 'Choose the tab that makes the sound, and turn on sharing its sound.' : camera ? 'Allow the camera and the microphone to start.' : 'Allow the microphone to start.');
     const mic = new Mic();
@@ -917,9 +968,8 @@
   function goTo(t) {
     t = Math.max(0, Math.min(graph.seconds, t));
     if (step === 'line' && choosing && (t < part.from || t > part.to)) unpick();
-    const was = !!loop;
+    const was = playing();
     if (was) pause();
-    else if (step === 'line' && !audio.paused) audio.currentTime = original.skip + t;
     look(t);
     if (was) play();
   }
