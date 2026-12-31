@@ -218,6 +218,9 @@ progress { width: 200px; max-width: 60%; height: 6px; accent-color: var(--yours)
 .begin { gap: 12px; }
 .begin-more { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 18px; }
 
+/* A drag on the graph must not select the words below it */
+.under, .legend, .part, .note { -webkit-user-select: none; user-select: none; }
+
 /* One part of the uploaded voice */
 .part { margin: 12px 0 0; color: var(--text); font-size: 15px; }
 

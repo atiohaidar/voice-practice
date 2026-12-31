@@ -73,7 +73,7 @@
     if (!home && !past) graph.size();
     $('under').hidden = home || past;
     if (!home && !past) zoom(1);
-    say(home ? PRIVATE : line ? (matchMedia('(pointer: coarse)').matches ? 'Hold, then drag on the graph to pick a part.' : 'Drag on the graph to pick a part.') : '');
+    say(home ? PRIVATE : line ? (matchMedia('(pointer: coarse)').matches ? 'Hold, then drag on the graph to pick a part.' : 'Hold ' + (/Mac/.test(navigator.platform) ? '⌘' : 'Ctrl') + ' and drag on the graph to pick a part.') : '');
   }
 
   function say(text, problem) {
@@ -926,11 +926,36 @@
 
   // The small picture of the whole recording: press or drag on it. The slider in it is for the keyboard.
   $('seek').addEventListener('input', e => goTo(Number(e.target.value)));
-  let sliding = false;
-  const slide = e => { const box = $('map').getBoundingClientRect(); goTo((e.clientX - box.left) / box.width * graph.seconds); };
-  $('whole').addEventListener('pointerdown', e => { sliding = true; $('whole').setPointerCapture(e.pointerId); slide(e); });
-  $('whole').addEventListener('pointermove', e => { if (sliding) slide(e); });
-  for (const end of ['pointerup', 'pointercancel']) $('whole').addEventListener(end, () => { sliding = false; });
+  // With Ctrl, Cmd or Shift held, a drag picks a part, here and on the graph.
+  const picks = e => e.pointerType === 'mouse' && (e.ctrlKey || e.metaKey || e.shiftKey);
+  let sliding = null;                // { x, first, picks, picked }
+  const onMap = e => { const box = $('map').getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - box.left) / box.width)) * graph.seconds; };
+  $('whole').addEventListener('pointerdown', e => {
+    if (e.button) return;
+    sliding = { x: e.clientX, first: onMap(e), picks: step === 'line' && picks(e), picked: false };
+    $('whole').setPointerCapture(e.pointerId);
+    if (!sliding.picks) goTo(onMap(e));
+  });
+  $('whole').addEventListener('pointermove', e => {
+    if (!sliding) return;
+    if (!sliding.picks) { goTo(onMap(e)); return; }
+    if (!sliding.picked && Math.abs(e.clientX - sliding.x) <= 4) return;
+    if (!sliding.picked) pause();
+    sliding.picked = true;
+    const t = onMap(e);
+    pick(Math.min(sliding.first, t), Math.max(sliding.first, t));
+    graph.hold([part.from, part.to]);
+    look(part.from);
+  });
+  for (const end of ['pointerup', 'pointercancel']) $('whole').addEventListener(end, () => {
+    const s = sliding;
+    sliding = null;
+    if (s && s.picked) settle();
+    else if (s && s.picks && end === 'pointerup') goTo(s.first);
+  });
+  // A drag must not select the text around it, and Ctrl + click opens a menu on a Mac.
+  for (const id of ['graph', 'whole']) $(id).addEventListener('mousedown', e => e.preventDefault());
+  $('whole').addEventListener('contextmenu', e => { if (sliding) e.preventDefault(); });
 
   // Where the loudness is shown. This browser remembers it.
   function setLoudness(how) {
@@ -973,7 +998,7 @@
 
   /*
     On the graph:
-      mouse    drag to pick a part, click to go to a moment
+      mouse    drag to move along, Ctrl (or Cmd, or Shift) and drag to pick a part, click to go to a moment
       finger   swipe to move along, hold and then drag to pick a part, tap to go to a moment
       both     drag an end of the part to move it; press outside the part to use all of it again
   */
@@ -1023,7 +1048,7 @@
     if (fingers.size === 2) { letGo(false); apart = between(); }
     if (fingers.size > 1 || !(step === 'line' || step === 'result')) return;
     const touch = e.pointerType !== 'mouse', x = across(e);
-    hand = { x, now: x, y: e.clientY, touch, at: place, does: null };
+    hand = { x, now: x, y: e.clientY, touch, at: place, does: null, picks: picks(e) };
     if (step !== 'line') return;
     if (choosing) {
       const a = Math.abs(x - graph.x(part.from)), b = Math.abs(x - graph.x(part.to));
@@ -1050,15 +1075,17 @@
     if (!hand) {
       if (e.target === $('graph')) {
         const x = across(e), end = step === 'line' && choosing && Math.min(Math.abs(x - graph.x(part.from)), Math.abs(x - graph.x(part.to))) <= 8;
-        $('graph').style.cursor = end ? 'ew-resize' : '';
+        $('graph').style.cursor = end ? 'ew-resize' : step === 'line' && picks(e) ? 'crosshair' : '';
       }
       return;
     }
     hand.now = across(e);
     if (!hand.does && Math.abs(hand.now - hand.x) > (hand.touch ? 10 : 4)) {
-      if (hand.touch || step !== 'line') { hand.does = 'swipe'; clearTimeout(hand.timer); pause(); if (step === 'line' && choosing && !graph.whole) { hand.at = graph.start + graph.visible * 0.38; unpick(); } } else beginPick();
+      if (!hand.picks || step !== 'line') { hand.does = 'swipe'; clearTimeout(hand.timer); pause(); if (step === 'line' && choosing && !graph.whole) { hand.at = graph.start + graph.visible * 0.38; unpick(); } } else beginPick();
     }
-    if (hand.does === 'swipe' && !graph.whole) look(hand.at - (hand.now - hand.x) / graph.inner * graph.visible);
+    if (hand.does !== 'swipe') return;
+    if (!graph.whole) look(hand.at - (hand.now - hand.x) / graph.inner * graph.visible);
+    else if (step === 'line') look(Math.max(part.from, Math.min(part.to, graph.time(hand.now))));
   });
   for (const end of ['pointerup', 'pointercancel']) addEventListener(end, e => { if (!fingers.delete(e.pointerId)) return; letGo(end === 'pointerup'); });
   // While a finger picks a part, the page must not scroll and no menu may open.
