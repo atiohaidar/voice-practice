@@ -17,11 +17,11 @@
   const HALF = RATE / 2;           // the first search runs at half rate, to be fast on a phone
   const MIN_HZ = 65;
   const MAX_HZ = 1100;
-  const WIN = 400;                 // 50 ms at half rate
+  const WIN = 220;                 // 27 ms at half rate, short enough for a pitch that moves
   const LAG_MIN = Math.floor(HALF / MAX_HZ);
   const LAG_MAX = Math.ceil(HALF / MIN_HZ);
   const SPAN = 2 * (WIN + LAG_MAX + 2);   // samples needed to read one pitch
-  const VOICED_LIMIT = 0.35;       // higher means "not a clear tone"
+  const VOICED_LIMIT = 0.5;       // higher means "not a clear tone"
 
   const toSemis = hz => 12 * Math.log2(hz / 55);
 
@@ -47,7 +47,7 @@
   function candidates(x, at) {
     for (let i = 0; i < half.length; i++) {
       const j = at + 2 * i;
-      half[i] = ((x[j] || 0) + (x[j + 1] || 0)) / 2;
+      half[i] = ((x[j - 2] || 0) + 5 * (x[j - 1] || 0) + 10 * (x[j] || 0) + 10 * (x[j + 1] || 0) + 5 * (x[j + 2] || 0) + (x[j + 3] || 0)) / 32;
     }
     let sum = 0;
     curve[0] = 1;
@@ -64,11 +64,15 @@
     for (let lag = LAG_MIN; lag <= LAG_MAX; lag++) {
       const v = curve[lag];
       if (v < 0.5 && v <= curve[lag - 1] && v < curve[lag + 1]) {
-        // A tone also repeats at 2x and 3x its length, so prefer the shortest.
-        const first = found.length ? found[0].lag : lag;
-        found.push({ lag, cost: v + 0.1 * Math.log2(lag / first) });
+        // The true low point lies between two steps, which matters for high notes.
+        const l = curve[lag - 1], r = curve[lag + 1], bend = l - 2 * v + r;
+        found.push({ lag, cost: bend > 0 ? Math.max(0, v - (l - r) ** 2 / (8 * bend)) : v });
       }
     }
+    // A tone also repeats at 2x and 3x its length, so the shortest of the clear ones is preferred.
+    const clear = Math.min(...found.map(c => c.cost)) + 0.1;
+    const first = found.find(c => c.cost <= clear);     // undefined when nothing was found
+    for (const c of found) if (c.lag > first.lag) c.cost += 0.1 * Math.log2(c.lag / first.lag);
     found.sort((a, b) => a.cost - b.cost);
     return found.slice(0, 4);
   }

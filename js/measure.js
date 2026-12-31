@@ -108,7 +108,7 @@
         s /= (swing.length - k) * power || 1;
         if (s > best) { best = s; lag = k; }
       }
-      if (best > 0.45 && size > 45) swings.push({ rate: 1 / (lag * FRAME), size });
+      if (best > 0.45 && size > 50) swings.push({ rate: 1 / (lag * FRAME), size });
     }
     return {
       count: notes.length, seconds: time, wobble: Pitch.median(drift),
