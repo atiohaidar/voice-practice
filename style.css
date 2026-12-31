@@ -243,6 +243,10 @@ dd span { display: block; color: var(--muted); font-size: 14px; line-height: 1.5
 #deeper summary { padding: 10px 0; color: var(--text); font: 700 15px/1.6 Nunito, system-ui, sans-serif; cursor: pointer; }
 #deeper .facts { padding-top: 6px; }
 
+/* About the uploaded voice */
+.about { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border); }
+.about .facts { margin-top: 12px; }
+
 /* Voice type and history */
 .type, .past { margin-top: 20px; }
 .type h2, .past h2 { font-size: 22px; font-weight: 800; line-height: 1.3; }

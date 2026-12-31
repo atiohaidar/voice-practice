@@ -18,14 +18,15 @@
   const audio = new Audio();
   audio.preload = 'auto';
 
-  let original = null;               // { semis, db, fine, sounding, count, seconds, skip }
+  let original = null;               // { semis, raw, db, fine, sounding, count, seconds, skip }
   let aim = null;                    // the part of the original to follow, maybe slowed down
   let part = null;                   // { from, to, rate } in seconds of the original
   let step = 'home';
   let mode = 'match';
   let take = null;                   // the recording being made now
   let result = null;                 // { semis, shift, seconds, eyes }
-  let more = false;                  // is "More info" open
+  let more = false;                  // is "More info" open while you speak
+  let about = false;                 // is "More info" open for the uploaded voice
   let job = 0;                       // goes up when something new starts, so old work is dropped
 
   // ---- What each step shows ----
@@ -50,8 +51,8 @@
     $('match').textContent = end ? 'Try again' : 'Match it with your voice';
     $('match').disabled = false;
     $('stop').hidden = !live;
-    $('more').hidden = !live;
-    $('live').hidden = !(live && more);
+    $('more').hidden = !(live || line);
+    showMore();
     $('live-eye-part').hidden = !camera;
     $('choose').hidden = !line;
     $('part').hidden = !(line && choosing);
@@ -111,7 +112,7 @@
       $('choose').textContent = 'Practise a part';
       $('choose').setAttribute('aria-expanded', false);
       part = { from: 0, to: original.seconds, rate: 1 };
-      choosing = false;
+      choosing = about = false;
       setPart();
       backToLine();
       say(cut ? 'This file is long, so only the first 10 minutes are used.' : '');
@@ -148,7 +149,7 @@
     const from = Math.max(0, first - 25), to = Math.min(a.count, last + 16);
     return {
       semis: a.semis.slice(from, to), db: a.db.slice(from, to), fine: a.fine.slice(2 * from, 2 * to),
-      sounding: a.sounding.slice(from, to), count: to - from, seconds: (to - from) * FRAME, skip: from * FRAME,
+      raw: a.raw.slice(from, to), sounding: a.sounding.slice(from, to), count: to - from, seconds: (to - from) * FRAME, skip: from * FRAME,
     };
   }
 
@@ -174,6 +175,7 @@
     $('part-to-time').textContent = clock(part.to);
     for (const r of document.getElementsByName('rate')) r.checked = Number(r.value) === part.rate;
     audio.playbackRate = part.rate;          // browsers keep the height of the voice when it is slowed down
+    if (about) tellFile();
   }
 
   // For the thickness of a line: how loud each moment is, and how loud the voice gets.
@@ -432,11 +434,51 @@
   }
 
   function toggleMore() {
-    more = !more;
-    $('more').textContent = more ? 'Less info' : 'More info';
-    $('more').setAttribute('aria-expanded', more);
+    if (step === 'line') about = !about; else more = !more;
+    showMore();
+    if (step === 'line') { if (about) $('about').scrollIntoView({ block: 'nearest' }); }
+    else if (more && take && take.going) numbers(take);
+  }
+
+  function showMore() {
+    const line = step === 'line', open = line ? about : more;
+    $('more').textContent = open ? 'Less info' : 'More info';
+    $('more').setAttribute('aria-expanded', open);
+    $('more').setAttribute('aria-controls', line ? 'about' : 'live');
     $('live').hidden = !(more && step === 'live');
-    if (more && take && take.going) numbers(take);
+    $('about').hidden = !(line && about);
+    if (line && about) tellFile();
+  }
+
+  // The uploaded voice on its own, or the part you chose. These are the same numbers as "original" in the result.
+  function tellFile() {
+    const from = Math.floor(part.from / FRAME), to = Math.min(original.count, Math.ceil(part.to / FRAME));
+    const d = Pitch.describe(original, from, to), p = d.pauses;
+    const raw = original.raw.slice(from, to), semis = original.semis.slice(from, to);
+    const long = Measure.longNotes(raw), breath = Measure.breath(semis, original.db.slice(from, to)), range = Measure.range(semis);
+    $('about-what').textContent = to - from >= original.count - 1 ? 'About this recording'
+      : 'About the part from ' + clock(part.from) + ' to ' + clock(part.to);
+    const rows = [
+      ['Loudness', decibel(d.loudness), '0 dB is the loudest a file can hold.'],
+      d.speed.count < 4 ? ['Speed', 'Not enough sound', '']
+        : ['Speed', d.speed.perSecond.toFixed(1) + ' beats a second', 'At normal speed. A rough estimate from the sound, not from words.'],
+      ['Pauses', pauseWord(p), pauseMore(p)],
+      ['Range', range ? Measure.note(range.low) + ' to ' + Measure.note(range.high) : 'Not measured',
+        range ? 'The lowest and highest note that is held for a moment.' : 'No notes are held long enough to tell.'],
+      ['Long notes', holdWord(long), long ? holdMore(long) : 'No note is held for most of a second.'],
+      ['Vibrato', vibratoWord(long), vibratoMore(long)],
+      ['Breath', breathWord(breath), breath ? breathMore(breath) : 'No phrase is long enough to tell.'],
+    ];
+    $('about-facts').replaceChildren(...rows.map(([name, word, text]) => {
+      const div = document.createElement('div'), dt = document.createElement('dt'), dd = document.createElement('dd');
+      const strong = document.createElement('strong'), span = document.createElement('span');
+      dt.textContent = name;
+      strong.textContent = word;
+      span.textContent = text;
+      dd.append(strong, span);
+      div.append(dt, dd);
+      return div;
+    }));
   }
 
   const decibel = v => String(Math.round(v)).replace('-', '−') + ' dB';
@@ -575,21 +617,28 @@
       $('speed-more').textContent = 'A rough estimate from the sound, not from words.';
     }
     const p = you.pauses;
-    $('pause-word').textContent = p.count === 0 ? 'None' : p.count + (p.count === 1 ? ' pause' : ' pauses');
-    $('pause-more').textContent = p.count ? p.seconds.toFixed(1) + ' seconds in total.' : 'No silence longer than a third of a second.';
+    $('pause-word').textContent = pauseWord(p);
+    $('pause-more').textContent = pauseMore(p);
   }
+
+  // The same words for your voice and for an uploaded one.
+  const pauseWord = p => (p.count === 0 ? 'None' : p.count + (p.count === 1 ? ' pause' : ' pauses'));
+  const pauseMore = p => (p.count ? p.seconds.toFixed(1) + ' seconds in total.' : 'No silence longer than a third of a second.');
+  const holdWord = long => (!long ? 'None' : long.wobble < 20 ? 'Steady' : long.wobble < 28 ? 'A little shaky' : 'Shaky');
+  const holdMore = long => long.count + (long.count === 1 ? ' held note' : ' held notes') + ', drifting about ' + Math.round(long.wobble) + '% of a semitone.';
+  const vibratoWord = long => (!long ? 'Not measured' : long.vibrato ? 'Yes' : 'None heard');
+  const vibratoMore = long => (long && long.vibrato ? 'About ' + Math.round(long.vibrato.rate) + ' swings a second.' : 'An even, fast swing on held notes. Speech does not need it.');
+  const breathWord = b => (!b ? 'Not enough sound' : b.drop > 9 ? 'Fades at the end' : 'Strong to the end');
+  const breathMore = b => 'Longest phrase ' + b.longest.toFixed(1) + ' s. A guess from how loud the phrases end.';
 
   function tellMore(yours) {
     const long = Measure.longNotes(yours.raw), breath = Measure.breath(yours.semis, yours.db);
-    $('hold-word').textContent = !long ? 'None' : long.wobble < 20 ? 'Steady' : long.wobble < 28 ? 'A little shaky' : 'Shaky';
-    $('hold-more').textContent = long ? long.count + (long.count === 1 ? ' held note' : ' held notes') + ', drifting about ' + Math.round(long.wobble) + '% of a semitone.'
-      : 'Hold one note for a second to see how steady it is.';
-    const v = long && long.vibrato;
-    $('vib-word').textContent = !long ? 'Not measured' : v ? 'Yes' : 'None heard';
-    $('vib-more').textContent = v ? 'About ' + Math.round(v.rate) + ' swings a second.' : 'An even, fast swing on held notes. Speech does not need it.';
-    $('breath-word').textContent = !breath ? 'Not enough sound' : breath.drop > 9 ? 'Fades at the end' : 'Strong to the end';
-    $('breath-more').textContent = breath ? 'Longest phrase ' + breath.longest.toFixed(1) + ' s. A guess from how loud your phrases end.'
-      : 'Speak or sing a longer phrase to see this.';
+    $('hold-word').textContent = holdWord(long);
+    $('hold-more').textContent = long ? holdMore(long) : 'Hold one note for a second to see how steady it is.';
+    $('vib-word').textContent = vibratoWord(long);
+    $('vib-more').textContent = vibratoMore(long);
+    $('breath-word').textContent = breathWord(breath);
+    $('breath-more').textContent = breath ? breathMore(breath) : 'Speak or sing a longer phrase to see this.';
   }
 
   function tellType(yours) {
