@@ -9,14 +9,14 @@ Not tested yet: a real microphone, a real camera, and Chrome on an Android phone
 | Pitch line, speech | 440 recordings in two rounds, 20 speakers, none used for tuning (PTDB-TUG) | More than 1 semitone off: 0.1 to 0.7% (men), 0.6 to 5.4% (women). Typical error 0.05 semitone. Voice found: 80 to 85% (men), 88 to 94% (women) |
 | No voice in the room | Made-up fan, hiss and mains hum, quiet to loud | Nothing drawn |
 | Pitch line, singing | 40 recordings (vocadito) | More than 1 semitone off: 0.3 to 0.5%. Voice found: 99% |
-| Match score, singing | The same song by other singers, or another song (VocalSet) | Middle score 89 or 0, in the right order 96% of the time |
-| Match score, speech | 45 Indonesian recordings (FLEURS) with made-up imitations | Good 97, fair 86, flat voice 0, another sentence 19 |
-| Match score, speech | The same sentence by people who were not imitating (PTDB-TUG) | Only 58% in the right order, close to guessing |
+| Match score, singing | The same song by other singers, or another song (VocalSet) | Middle score 88 to 95 or 4 to 7, in the right order 90 to 97% of the time |
+| Match score, speech | 60 Indonesian recordings (FLEURS) with made-up imitations | Good 100, fair 94, a quarter of it 5 semitones too high 46 to 49, flat voice 0, another sentence 8 to 18 (1 in 10 gets about 50) |
+| Match score, speech | The same sentence by people who were not imitating (PTDB-TUG) | Only 58% in the right order, close to guessing. Measured with the score before the last change |
 | Vibrato | Songs sung with and without it (VocalSet) | Found in 97%, wrongly found in 3%. On scales 91% and 15% |
 | Long notes | Long straight notes by professionals (VocalSet) | At least 9 in 10 called steady. No recordings labelled "shaky" were found |
 | Colour and hints while matching | 4 real recordings copied in a higher voice, 0 to 1 s late (FLEURS) | 0 to 2% wrongly shown as off the path, no wrong hints. With 1.5 s made too high, "Lower" came up in both tests |
 | Strong parts, stressed words | 326 English sentences with labelled emphasis, one speaker (EMNS) | Not reliable: a mark is on an emphasised word 43% of the time, by chance 29%. Even with 16 properties of the sound, the surest marks reached about 50% |
-| Strong parts, yours next to the original | 160 of the same sentences, copied in another voice, room and loudness | Wrongly called weaker: 2%. Made weaker on purpose: noticed in 86% |
+| Strong parts, yours next to the original | 90 Indonesian recordings (FLEURS), copied in another voice, room and loudness | Wrongly called weaker: 2%. Made weaker on purpose: noticed in 83% |
 | Timing | One recording, moved by 0 to 1.3 s | Exact in the calculation. In the browser about 0.2 s off |
 | Speed | 88 Indonesian recordings (FLEURS), syllables counted from the text | Counts 87% of the syllables, usually 78 to 96%. Fair for comparing two recordings, not an exact count. Long sung notes can count as more than one beat |
 | Breath | | Not proven: no recordings with known answers |

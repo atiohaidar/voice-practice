@@ -419,20 +419,26 @@
       if (Math.abs(next - shift) < 0.02) break;
       shift = next;
     }
-    const mean = rv.reduce((a, b) => a + b, 0) / rv.length;
-    const spread = rv.reduce((a, b) => a + (b - mean) ** 2, 0) / rv.length;
-    // Average the miss at each moment of the original, then over all of them.
+    /*
+      Every moment of the original gets a mark: 1 when you are within half a semitone, 0 from 3 semitones.
+      So one big miss costs no more than its own moment. A flat voice also gets some marks by luck,
+      so the score goes down when yours are not clearly better than those.
+    */
+    const mark = d => Math.max(0, Math.min(1, 1 - (d - 0.5) / 2.5));
+    const middle = median(rv);
     const sum = new Float64Array(r.length), hits = new Uint16Array(r.length);
     for (const [i, j] of pairs) {
       if (!(r[i] === r[i] && u[j] === u[j])) continue;
-      sum[i] += Math.min(Math.abs(u[j] - shift - r[i]), FAR) ** 2;
+      sum[i] += mark(Math.abs(u[j] - shift - r[i]));
       hits[i]++;
     }
-    let miss = 0, covered = 0;
-    for (let i = 0; i < r.length; i++) if (hits[i]) { miss += sum[i] / hits[i]; covered++; }
-    const follow = Math.max(0, 1 - (miss / covered) / Math.max(spread, 1));
+    let good = 0, flat = 0, covered = 0;
+    for (let i = 0; i < r.length; i++) if (hits[i]) { good += sum[i] / hits[i]; flat += mark(Math.abs(r[i] - middle)); covered++; }
+    good /= covered;
+    flat /= covered;
+    const better = Math.max(0, (good - flat) / Math.max(1 - flat, 0.2));
     const cover = Math.min(1, covered / rv.length / 0.85);
-    return { score: Math.round(100 * follow * cover), shift, pairs };
+    return { score: Math.round(100 * good * Math.min(1, better / 0.6) * cover), shift, pairs };
   }
 
   // Gaps of 0.35 s or more between the first and the last sound.
