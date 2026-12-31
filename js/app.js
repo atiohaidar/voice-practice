@@ -113,6 +113,7 @@
       original = trim(a);
       original.loud = { ...loudness(original.semis, original.db), level: Measure.levels(original.semis, original.db), soft: Float32Array.from(Measure.evened(original.db)) };
       original.marks = Measure.standOut(original);
+      original.words = Measure.moves(original.semis, original.db);
       const heard = original;
       heard.full = Stretch.read(file, LONGEST).then(x => { heard.ready = true; return x; }, () => null);
       $('file-name').textContent = file.name;
@@ -229,6 +230,7 @@
       fine: take(original.fine, 2), count, seconds: count * FRAME,
     };
     cut.loud = { level: take(original.loud.level, 1), soft: take(original.loud.soft, 1), top: original.loud.top };
+    cut.words = original.words.filter(w => w.to > a && w.from < a + length).map(w => ({ word: w.word, from: Math.max(0, Math.floor((w.from - a) / rate)), to: Math.min(count, Math.floor((w.to - a) / rate)) }));
     cut.marks = original.marks.filter(m => m >= a && m < a + length).map(m => Math.floor((m - a) / rate));
     return cut;
   }
@@ -237,8 +239,8 @@
     const seconds = step === 'result' ? result.seconds : original.seconds;
     place = Math.max(0, Math.min(seconds, t));
     $('seek').value = place;
-    if (step === 'result') graph.draw({ at: place, yours: result.semis, shift: result.shift, late: result.late, marks: mode === 'match' ? aim.marks : null, weak: result.weak, off: result.off, eyes: result.eyes, loud: result.loud, hills: result.hills, loudOriginal: mode === 'match' ? aim.loud : null });
-    else graph.draw({ at: place, now: playing() || place > 0, part: [part.from, part.to], grips: choosing, marks: original.marks, loudOriginal: original.loud });
+    if (step === 'result') graph.draw({ at: place, yours: result.semis, shift: result.shift, late: result.late, marks: mode === 'match' ? aim.marks : null, words: mode === 'match' ? aim.words : null, weak: result.weak, off: result.off, eyes: result.eyes, loud: result.loud, hills: result.hills, loudOriginal: mode === 'match' ? aim.loud : null });
+    else graph.draw({ at: place, now: playing() || place > 0, part: [part.from, part.to], grips: choosing, marks: original.marks, words: original.words, loudOriginal: original.loud });
   }
 
   /*
@@ -420,7 +422,7 @@
     else graph.loadFree(FRAME);
     show('live');
     clearNumbers();
-    graph.draw({ at: 0, now: match, marks: match ? aim.marks : null, loudOriginal: match ? aim.loud : null });
+    graph.draw({ at: 0, now: match, marks: match ? aim.marks : null, words: match ? aim.words : null, loudOriginal: match ? aim.loud : null });
     keepAwake(t);
     if (camera) await prepareEyes(t);
     if (take !== t) return;
@@ -572,7 +574,7 @@
       t.loud = { db: t.numbers.db, top: top === top ? (t.loud && t.loud.top === t.loud.top ? t.loud.top + (top - t.loud.top) * 0.3 : top) : NaN };
     }
     if (graph.free && t.frames % 6 === 0) graph.follow(t.semis.slice(-1500));
-    graph.draw({ at: Math.min(t.limit, (t.n + t.gone) / Pitch.RATE, mode === 'match' ? aim.seconds : Infinity), now: true, yours: t.semis, shift: t.shown, late: t.shownLate, marks: mode === 'match' ? aim.marks : null, off: mode === 'match' ? t.off : null, hint: mode === 'match' ? t.hint : null,
+    graph.draw({ at: Math.min(t.limit, (t.n + t.gone) / Pitch.RATE, mode === 'match' ? aim.seconds : Infinity), now: true, yours: t.semis, shift: t.shown, late: t.shownLate, marks: mode === 'match' ? aim.marks : null, words: mode === 'match' ? aim.words : null, off: mode === 'match' ? t.off : null, hint: mode === 'match' ? t.hint : null,
       loud: t.loud.top === t.loud.top ? t.loud : null, hills: hillsNow(t), loudOriginal: mode === 'match' ? aim.loud : null });
     requestAnimationFrame(() => paint(t));
   }
@@ -815,9 +817,9 @@
     $('tune-word').textContent = tune === null ? 'Not measured' : Math.round(tune * 100) + '% on the path';
     $('tune-more').textContent = 'How much of the original you followed closely. A higher or lower voice is fine.';
     if (!time) { $('time-word').textContent = 'Not measured'; $('time-more').textContent = ''; } else {
-      const late = time.late, by = Math.abs(late).toFixed(1) + ' s', long = Math.round((time.length - 1) * 100);
+      const late = time.late, by = Math.abs(late).toFixed(1) + ' s', long = time.length === null ? null : Math.round((time.length - 1) * 100);
       $('time-word').textContent = Math.abs(late) < 0.25 ? 'On time' : late > 0 ? by + ' late' : by + ' early';
-      $('time-more').textContent = Math.abs(long) < 15 ? 'You hold phrases about as long as the original.'
+      $('time-more').textContent = long === null ? '' : Math.abs(long) < 15 ? 'You hold phrases about as long as the original.'
         : 'Your phrases are ' + Math.abs(long) + '% ' + (long < 0 ? 'shorter' : 'longer') + ' than the original.';
     }
     const you = c.yours, them = c.original;
@@ -1147,6 +1149,18 @@
     the buttons with Tab can still press them with Space.
   */
   let tabbed = false;
+
+  // How far an arrow key goes, in seconds. One press is a small step, to check a moment again. Pressing
+  // quickly or holding the key makes the steps longer. A pause or the other way starts small again.
+  const STRIDES = [0.5, 0.5, 1, 1, 2, 2, 3];
+  let walk = { way: 0, many: 0, at: -Infinity };
+  function stride(e, way) {
+    if (e.shiftKey) return 0.1;
+    const now = performance.now();
+    if (e.repeat && now - walk.at < 110) return 0;      // a held key repeats up to 30 times a second
+    walk = { way, many: way === walk.way && now - walk.at < 600 ? walk.many + 1 : 0, at: now };
+    return STRIDES[Math.min(walk.many, STRIDES.length - 1)];
+  }
   addEventListener('pointerdown', () => { tabbed = false; }, true);
   const own = e => {
     const t = e.target;
@@ -1158,14 +1172,16 @@
     if (e.key === 'Tab') tabbed = true;
     if (own(e)) return;
     const line = step === 'line', key = e.key;
-    const step1 = e.shiftKey ? 0.5 : 3, to = d => {
+    const to = way => {
+      const d = way * stride(e, way);
+      if (!d) return;
       if (line && choosing) return goTo(Math.max(part.from, Math.min(part.to - 0.02, place + d)));
       goTo(place + d);
     };
     const doing = {
       ' ': line ? play : step === 'live' ? finish : null,
-      ArrowLeft: line || (step === 'result' && !graph.whole) ? () => to(-step1) : null,
-      ArrowRight: line || (step === 'result' && !graph.whole) ? () => to(step1) : null,
+      ArrowLeft: line || (step === 'result' && !graph.whole) ? () => to(-1) : null,
+      ArrowRight: line || (step === 'result' && !graph.whole) ? () => to(1) : null,
       s: line ? () => $('rate').click() : null,
       '+': $('under').hidden ? null : () => zoom(1.5),
       '-': $('under').hidden ? null : () => zoom(1 / 1.5),

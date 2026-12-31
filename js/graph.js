@@ -13,6 +13,8 @@
   const START = 18;          // the same while you speak without an original
   const HILLS = 30;          // decibels from the bottom to the top of the loudness graph
   const STEPS = 8;           // shades between a soft and a loud part
+  const WORD = { up: 'Up', down: 'Down', hold: 'Hold', wavy: 'Wavy' };
+  const SIGN = { up: '↑', down: '↓', hold: '–', wavy: '~' };
   const WEIGHT = Array.from({ length: 17 }, (_, i) => Math.exp(-((i - 8) ** 2) / 18));
 
   class Graph {
@@ -39,6 +41,9 @@
         text: get('--text', '#292925'), muted: get('--muted', '#6B6B64'),
         border: get('--border', '#DADAD3'), surface: get('--surface', '#FCFCFA'), page: get('--bg', '#F4F4F0'),
       };
+      // The line and its word have the same colour. A hold stays grey.
+      this.move = {}; this.word = { hold: this.c.muted };
+      for (const w of ['up', 'down', 'wavy']) { this.move[w] = get('--' + w, this.c.original); this.word[w] = get('--' + w + '-word', this.c.text); }
       // From soft to loud: grey turns purple. Green and yellow already mean on and off the path.
       const parts = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
       const soft = parts(this.c.original), loud = parts(this.c.loud);
@@ -170,6 +175,9 @@
     get hill() { return this.how === 'below' ? Math.round(Math.min(76, (this.h - 60) * 0.22)) : 0; }
     get bottom() { return FOOT + (this.hill && this.hill + 16); }
 
+    // Room for the words above the line.
+    get top() { return this.view.words ? TOP + 26 : TOP; }
+
     get inner() { return this.w - LEFT - SIDE; }
     get whole() { return !this.free && this.visible >= this.seconds - 0.001; }
     // Seconds on the screen.
@@ -204,7 +212,7 @@
     x(t) { return LEFT + (t - this.start) / this.visible * this.inner; }
     y(s) {
       const k = (s - this.lo) / (this.hi - this.lo);
-      return this.h - this.bottom - Math.max(-0.04, Math.min(1.04, k)) * (this.h - TOP - this.bottom);
+      return this.h - this.bottom - Math.max(-0.04, Math.min(1.04, k)) * (this.h - this.top - this.bottom);
     }
 
     /*
@@ -228,6 +236,8 @@
         return width * (0.5 + 1.1 * k * k);
       };
       // One stroke goes on while the colour and the thickness stay the same, which keeps slow phones quick.
+      // The purple of the loudness and the colours of the words never show together.
+      const told = path && this.view.words && this.how !== 'line' ? this.view.words.filter(w => w.to > from && w.from < to) : null;
       let last = -9, px = 0, py = 0, size = 0, pen = '';
       for (let i = from; i < to; i += skip) {
         const s = v[i - from];
@@ -236,7 +246,9 @@
         const joined = i - last <= skip, shade = path ? this.shade(loud, i) : 0;
         if (path) size = width * (this.how === 'line' ? 0.6 + 0.85 * shade / STEPS : 0.85);
         else { const now = thick(i); size = joined ? size + (now - size) * 0.2 : now; }        // changes smoothly
-        const colour = edge ? this.c.surface : path ? this.shades[shade] : off && off[i] ? this.c.off : this.c.yours;
+        while (told && told[0] && told[0].to <= i) told.shift();
+        const move = told && told[0] && told[0].from <= i ? this.move[told[0].word] : null;
+        const colour = edge ? this.c.surface : path ? move || this.shades[shade] : off && off[i] ? this.c.off : this.c.yours;
         const wide = Math.round(size * 2) / 2 + (edge ? 3 : 0), next = colour + wide;
         if (next !== pen) {
           if (pen) g.stroke();
@@ -311,6 +323,51 @@
       });
     }
 
+    /*
+      What the voice does, in words above the line. The word of this moment is strong and stays at the
+      marker. The others stand where they begin, so you see what comes next: only the moves, because grey is
+      a hold. Where there is no room for a word, there is only its sign.
+    */
+    says(words, now) {
+      const g = this.ctx, y = 18, right = this.w - SIDE;
+      g.textBaseline = 'middle';
+      g.textAlign = 'left';
+      let pill = null;
+      const at = now === null ? null : words.find(v => v.from * this.frame <= now && v.to * this.frame > now);
+      if (at) {
+        g.font = '800 15px Nunito, system-ui, sans-serif';
+        const text = SIGN[at.word] + ' ' + WORD[at.word], w = g.measureText(text).width + 20;
+        pill = { text, w, x: Math.max(LEFT - 8, Math.min(right - w + 8, this.x(now) - w / 2)) };
+      }
+      g.font = '13px Inter, system-ui, sans-serif';
+      let free = -Infinity;
+      const moving = words.filter(v => v.word !== 'hold');
+      for (const [k, v] of moving.entries()) {
+        const next = moving[k + 1], b = Math.min(right, next ? this.x(next.from * this.frame) - 6 : right);
+        if (this.x(v.to * this.frame) < LEFT) continue;
+        let x = Math.max(LEFT, free, this.x(v.from * this.frame));
+        if (x > right) break;
+        if (v === at) continue;
+        if (pill && x < pill.x + pill.w + 8 && b > pill.x - 8) {
+          if (this.x(v.from * this.frame) < pill.x) { if (g.measureText(SIGN[v.word] + ' ' + WORD[v.word]).width > pill.x - 8 - x) continue; }
+          else x = pill.x + pill.w + 8;
+        }
+        const text = [SIGN[v.word] + ' ' + WORD[v.word], SIGN[v.word]].find(q => g.measureText(q).width <= b - x);
+        if (!text) continue;
+        g.fillStyle = this.word[v.word];
+        g.fillText(text, x, y);
+        free = x + g.measureText(text).width + 8;
+      }
+      if (!pill) return;
+      g.fillStyle = at.word === 'hold' ? this.c.text : this.word[at.word];
+      g.beginPath();
+      if (g.roundRect) g.roundRect(pill.x, y - 13, pill.w, 26, 8); else g.rect(pill.x, y - 13, pill.w, 26);
+      g.fill();
+      g.fillStyle = this.c.surface;
+      g.font = '800 15px Nunito, system-ui, sans-serif';
+      g.fillText(pill.text, pill.x + 10, y + 1);
+    }
+
     // Tells you where to go, on the other side of your point, so it does not cover the path.
     hint({ up, much }, x, y) {
       const g = this.ctx, text = (up ? '↑ ' : '↓ ') + (much ? (up ? 'Higher' : 'Lower') : (up ? 'A little higher' : 'A little lower'));
@@ -318,7 +375,7 @@
       const w = g.measureText(text).width + 20, h = 28;
       const left = Math.max(LEFT, Math.min(this.w - SIDE - w, x - w / 2));
       let top = up ? y + 16 : y - 16 - h;
-      top = Math.max(4, Math.min(this.h - this.bottom - h + 6, top));
+      top = Math.max(this.top - 16, Math.min(this.h - this.bottom - h + 6, top));
       g.fillStyle = this.c.surface;
       g.strokeStyle = this.c.off;
       g.lineWidth = 1.5;
@@ -346,7 +403,7 @@
     }
 
     places() {
-      const top = TOP + 8, bottom = this.h - this.bottom - 8;
+      const top = this.top + 8, bottom = this.h - this.bottom - 8;
       return [['High', top], ['Middle', (top + bottom) / 2], ['Low', bottom]];
     }
 
@@ -382,7 +439,7 @@
         const x = Math.round(this.x(t));
         g.fillRect(x - 1, 0, 2, this.h);
         g.beginPath();
-        if (g.roundRect) g.roundRect(x - 5, 6, 10, 26, 5); else g.rect(x - 5, 6, 10, 26);
+        if (g.roundRect) g.roundRect(x - 5, this.top - 14, 10, 26, 5); else g.rect(x - 5, this.top - 14, 10, 26);
         g.fill();
       }
     }
@@ -466,6 +523,7 @@
       view.off    for every point of your line, 1 when it is off the path
       view.part   [from, to] in seconds, the rest is dimmed; view.grips draws its two ends
       view.marks  the parts of the path that stand out, view.weak says which of them yours missed
+      view.words  what the path does: { from, to, word } in frames, see Measure.moves
       view.hint   where to go: { up, much }
       view.loud   { db, top } of your line, for its thickness
       view.loudOriginal   { level } of the path, for its thickness and colour, and { soft, top } for its hills
@@ -500,7 +558,7 @@
         g.strokeStyle = this.c.text;
         g.lineWidth = 1.5;
         g.beginPath();
-        g.moveTo(x, TOP - 6);
+        g.moveTo(x, this.top - 6);
         g.lineTo(x, this.h - FOOT + 4);
         g.stroke();
       }
@@ -526,6 +584,7 @@
         }
       }
       if (v.marks) this.marks(v.marks, v.weak);
+      if (v.words) this.says(v.words, v.now ? v.at : null);
       if (v.hint) this.hint(v.hint, this.x(v.at - (v.late || 0)), spot);
       g.restore();
 
