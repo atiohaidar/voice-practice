@@ -10,6 +10,7 @@
   const CLOSEST = 6;         // how far you can zoom in
   const WIDEST = 0.25;       // and out: further than this, speech is only a grey block
   const LEAST = 14;          // semitones from the bottom to the top, at least
+  const START = 18;          // the same while you speak without an original
   const WEIGHT = Array.from({ length: 17 }, (_, i) => Math.exp(-((i - 8) ** 2) / 18));
 
   class Graph {
@@ -52,7 +53,7 @@
       this.seconds = seconds;
       this.frame = frame;
       this.free = false;
-      [this.lo, this.hi] = this.range(semis);
+      [this.lo, this.hi] = this.range(this.semis);
       this.view = { at: 0 };
     }
 
@@ -65,19 +66,29 @@
       this.view = { at: 0 };
     }
 
-    // The free recording is over, so its length and heights are known.
+    // The free recording is over, so its length is known. The heights stay as they were while you spoke,
+    // unless something would not fit.
     endFree(yours, seconds) {
       this.free = false;
       this.seconds = seconds;
-      [this.lo, this.hi] = this.range(yours);
+      const path = this.smooth(yours, 0, yours.length);
+      this.tidy(path);
+      const [lo, hi] = this.range(path.some(s => s === s) ? path : yours);
+      this.lo = this.toLo = this.lo === null ? lo : Math.min(this.lo, lo);
+      this.hi = this.toHi = this.lo === null || this.hi === null ? hi : Math.max(this.hi, hi);
     }
 
-    // The lowest and highest point to show, with some room around them. It follows the recording,
-    // so a big change looks big. The least is LEAST semitones, so a flat voice also looks flat.
+    /*
+      The lowest and highest point to show, for the whole recording. This never changes while it plays or
+      when you zoom, so the same height on the screen is always the same height of the voice.
+      Everything fits, except stray points far from the rest. The least is LEAST semitones, so a flat voice
+      also looks flat.
+    */
     range(semis) {
       const v = Array.from(semis).filter(s => s === s);
-      const lo = Pitch.percentile(v, 0.02), hi = Pitch.percentile(v, 0.98);
-      const room = Math.max(1.5, (LEAST - (hi - lo)) / 2);
+      const lo = Math.max(Pitch.percentile(v, 0), Pitch.percentile(v, 0.02) - 5);
+      const hi = Math.min(Pitch.percentile(v, 1), Pitch.percentile(v, 0.98) + 5);
+      const room = Math.max(1, (LEAST - (hi - lo)) / 2);
       return [lo - room, hi + room];
     }
 
@@ -116,13 +127,27 @@
       return out;
     }
 
-    // While you speak, the heights widen slowly instead of jumping.
+    // While you speak without an original, nobody knows yet how high and low you will go. It starts with
+    // room for normal speech, and only gets wider when your voice stays outside for 0.3 s in all.
     follow(yours) {
-      if (!yours.some(s => s === s)) return;
-      const [lo, hi] = this.range(yours);
-      const first = this.lo === null;
-      this.lo = first ? lo : this.lo + (Math.min(lo, this.lo) - this.lo) * 0.25;
-      this.hi = first ? hi : this.hi + (Math.max(hi, this.hi) - this.hi) * 0.25;
+      const v = yours.filter(s => s === s).sort((a, b) => a - b), some = 15;
+      if (v.length < some) return;
+      if (this.lo === null) {
+        const middle = Pitch.median(v);
+        this.lo = this.toLo = middle - START / 2;
+        this.hi = this.toHi = middle + START / 2;
+      }
+      if (v[some - 1] < this.toLo) this.toLo = v[some - 1] - 4;
+      if (v[v.length - some] > this.toHi) this.toHi = v[v.length - some] + 4;
+    }
+
+    // Slides to the wider heights in about half a second.
+    widen() {
+      if (!this.free || this.lo === null) return;
+      for (const [now, to] of [['lo', 'toLo'], ['hi', 'toHi']]) {
+        this[now] += (this[to] - this[now]) * 0.12;
+        if (Math.abs(this[to] - this[now]) < 0.05) this[now] = this[to];
+      }
     }
 
     get inner() { return this.w - LEFT - SIDE; }
@@ -142,39 +167,6 @@
       return { closer: this.zoom < CLOSEST - 0.001, wider: !this.whole && this.zoom > least + 0.001 };
     }
 
-    /*
-      The heights on the screen. Zooming in also makes the ups and downs bigger, half as fast as the time.
-      Then not everything fits, so the picture moves along with the voice you look at. What is on the
-      screen always fits, so no top is cut off.
-    */
-    aim(v) {
-      if (this.lo === null) return;
-      const base = this.hi - this.lo;
-      let span = base / Math.sqrt(Math.max(1, this.zoom));
-      let middle = (this.lo + this.hi) / 2;
-      if (span < base) {
-        const own = !this.semis.length, list = own ? v.yours || [] : this.semis;
-        const some = [];
-        for (let i = Math.max(0, Math.floor(this.start / this.frame)); i < Math.min(list.length, (this.start + this.visible) / this.frame); i++) if (list[i] === list[i]) some.push(list[i]);
-        if (some.length) {
-          const least = Pitch.percentile(some, 0), most = Pitch.percentile(some, 1);
-          span = Math.min(base, Math.max(span, (most - least) * 1.2));
-          middle = (least + most) / 2;
-        }
-        middle = Math.max(this.lo + span / 2, Math.min(this.hi - span / 2, middle));
-        const now = performance.now();
-        if (now - (this.aimed || 0) < 120) {                       // slides while it runs
-          middle = this.middle + (middle - this.middle) * 0.08;
-          span = this.span + (span - this.span) * 0.08;
-        }
-        this.aimed = now;
-      }
-      this.middle = middle;
-      this.span = span;
-      this.low = middle - span / 2;
-      this.high = middle + span / 2;
-    }
-
     // Seconds at the left edge for the moment being looked at.
     left(at) {
       if (this.free) return Math.max(0, at - this.visible * FREE_AT);
@@ -184,7 +176,7 @@
 
     x(t) { return LEFT + (t - this.start) / this.visible * this.inner; }
     y(s) {
-      const k = (s - this.low) / (this.high - this.low);
+      const k = (s - this.lo) / (this.hi - this.lo);
       return this.h - BOTTOM - Math.max(-0.04, Math.min(1.04, k)) * (this.h - TOP - BOTTOM);
     }
 
@@ -290,11 +282,7 @@
 
     places() {
       const top = TOP + 8, bottom = this.h - BOTTOM - 8;
-      const list = [['High', top], ['Middle', (top + bottom) / 2], ['Low', bottom]];
-      if (this.lo === null || this.lo === undefined || this.zoom <= 1) return list;
-      const full = this.h - TOP - BOTTOM;
-      return list.map(([name, y]) => [name, this.h - BOTTOM - ((this.h - BOTTOM - y) / full * (this.hi - this.lo) + this.lo - this.low) / (this.high - this.low) * full])
-        .filter(([, y]) => y > 8 && y < this.h - 28);
+      return [['High', top], ['Middle', (top + bottom) / 2], ['Low', bottom]];
     }
 
     // Faint lines at the words High, Middle and Low.
@@ -345,7 +333,7 @@
       if (!this.semis) return;
       const v = this.view, g = this.ctx;
       this.start = this.left(v.at || 0);
-      this.aim(v);
+      this.widen();
       g.clearRect(0, 0, this.w, this.h);
 
       g.save();
