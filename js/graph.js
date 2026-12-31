@@ -303,7 +303,10 @@
     // A small arrow above the parts that stand out. Yellow and open where yours did not.
     marks(list, weak) {
       const g = this.ctx;
-      list.forEach((m, k) => {
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      const taken = [], words = [];                 // where arrows and words already are, and the words to write
+      list.forEach(({ at: m, why }, k) => {
         const x = this.x((m + 0.5) * this.frame);
         let s = NaN;
         for (let i = Math.max(0, m - 5); i <= m + 5 && i < this.semis.length; i++) if (!(this.semis[i] <= s)) s = this.semis[i] === this.semis[i] ? this.semis[i] : s;
@@ -320,7 +323,37 @@
         g.strokeStyle = missed ? this.c.off : this.c.text;
         g.fill();
         g.stroke();
+        taken.push([x - 7, y - 10, x + 7, y]);
+        words.push([x, y - 9, why, missed]);
       });
+      for (const w of words) this.strong(...w, taken);
+    }
+
+    // The word above that arrow, and why it is strong. Next to another one it goes higher. Without room for
+    // the reason there is only the word, and without room for that only the arrow.
+    strong(x, top, why, missed, taken) {
+      const g = this.ctx, big = '800 13px Nunito, system-ui, sans-serif', small = '12px Inter, system-ui, sans-serif', reason = why.slice(0, 2).join(', ');
+      const wide = (text, font) => { g.font = font; return g.measureText(text).width; };
+      const a = wide('Strong', big), b = wide(reason, small);
+      for (const lines of reason ? [2, 1] : [1]) for (const up of [0, 16, 32, 46]) {
+        const w = lines === 2 ? Math.max(a, b) : a, high = lines * 14 + 2, low = top - 1 - up;
+        const at = Math.max(LEFT + w / 2, Math.min(this.w - SIDE - w / 2, x));
+        const box = [at - w / 2, low - high, at + w / 2, low];
+        if (box[1] < 30 || taken.some(o => box[0] < o[2] + 4 && box[2] > o[0] - 4 && box[1] < o[3] && box[3] > o[1])) continue;     // the row of Up and Down is above 30
+        taken.push(box);
+        const row = (text, font, y, colour) => {
+          g.font = font;
+          g.lineWidth = 4;
+          g.strokeStyle = this.c.surface;
+          g.fillStyle = colour;
+          g.strokeText(text, at, y);
+          g.fillText(text, at, y);
+        };
+        if (up) { g.fillStyle = missed ? this.c.off : this.c.text; g.fillRect(x - 0.5, low, 1, top - low); }
+        row('Strong', big, low - (lines === 2 ? 21 : 7), missed ? this.c.off : this.c.text);
+        if (lines === 2) row(reason, small, low - 7, this.c.muted);
+        return;
+      }
     }
 
     /*

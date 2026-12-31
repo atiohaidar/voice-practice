@@ -235,7 +235,7 @@
     };
     cut.loud = { level: take(original.loud.level, 1), soft: take(original.loud.soft, 1), top: original.loud.top };
     cut.words = original.words.filter(w => w.to > a && w.from < a + length).map(w => ({ word: w.word, from: Math.max(0, Math.floor((w.from - a) / rate)), to: Math.min(count, Math.floor((w.to - a) / rate)) }));
-    cut.marks = original.marks.filter(m => m >= a && m < a + length).map(m => Math.floor((m - a) / rate));
+    cut.marks = original.marks.filter(m => m.at >= a && m.at < a + length).map(m => ({ at: Math.floor((m.at - a) / rate), why: m.why }));
     return cut;
   }
 
@@ -376,7 +376,7 @@
     const t = hearing(s);
     if (s.both) {
       const at = Math.max(0, t - s.start), you = at >= s.both;
-      if (at >= s.both + aim.seconds) { pause(); look(0); return; }
+      if (at >= s.both + s.long) { pause(); look(0); return; }
       $('lesson-now').textContent = you ? 'Now: you' : 'Now: the original';
       look(Math.min(aim.seconds, you ? at - s.both : at));
     } else if (s.loop) look(Math.min(part.to, part.from + Math.max(0, t - s.start) % s.loop * part.rate));
@@ -473,7 +473,7 @@
 
   // After your turn: how it went, the one thing to change, and both voices one after the other.
   function judge(t, c, yours, by) {
-    const p = lesson.pieces[lesson.at], tip = Measure.advice(aim.semis, yours.semis, c.shift, c.pairs, aim.words);
+    const p = lesson.pieces[lesson.at], tip = Measure.advice(aim.semis, yours.semis, c.shift, c.late, aim.words, c.pairs);
     p.tries++;
     p.best = Math.max(p.best === null ? 0 : p.best, c.score);
     result.score = c.score;
@@ -500,8 +500,8 @@
     const [x] = await Promise.all([original.full, speaker.resume()]).catch(() => [null]);
     if (sounding !== mine) return;
     if (!x || !result || !result.mine) return pause();
-    const R = Stretch.RATE, a = Stretch.cut(x, original.skip + part.from, original.skip + part.to, part.rate), b = new Float32Array(Math.round(aim.seconds * R));
-    const from = result.late * Pitch.RATE, step1 = Pitch.RATE / R, own = result.mine;
+    const R = Stretch.RATE, a = Stretch.cut(x, original.skip + part.from, original.skip + part.to, part.rate), step1 = Pitch.RATE / R, own = result.mine, from = result.late * Pitch.RATE;
+    const b = new Float32Array(Math.round(Math.max(aim.seconds, own.length / Pitch.RATE - result.late) * R));
     let peak = 0;
     for (let i = 0; i < b.length; i++) {
       const s = from + i * step1, k = Math.floor(s), y = own[k] || 0;
@@ -513,6 +513,7 @@
     mine.gain = speaker.createGain();
     mine.gain.connect(speaker.destination);
     mine.both = a.length / R + 0.5;
+    mine.long = b.length / R;
     mine.start = speaker.currentTime + 0.05;
     lay(mine, joined([a, new Float32Array(R / 2), b]), mine.start, 0, false);
     follow();
@@ -532,8 +533,8 @@
     say(laptop ? 'Choose the tab that makes the sound, and turn on sharing its sound.' : camera ? 'Allow the camera and the microphone to start.' : 'Allow the microphone to start.');
     const mic = new Mic();
     const t = {
-      mic, camera, limit: match ? aim.seconds + 1 : laptop ? 60 * 60 : LONGEST, gone: 0,
-      x: new Float32Array(Pitch.RATE * (match ? Math.ceil(aim.seconds + 2) : 30)), n: 0,
+      mic, camera, limit: match ? aim.seconds + (lesson ? 3 : 1) : laptop ? 60 * 60 : LONGEST, gone: 0,
+      x: new Float32Array(Pitch.RATE * (match ? Math.ceil(aim.seconds + 4) : 30)), n: 0,
       reader: new Pitch.LiveReader(), numbers: new Pitch.LiveNumbers(), semis: [], off: [], far: [], hint: null, hintAt: 0,
       gaps: [], shift: match ? null : 0, shown: 0, late: 0, shownLate: 0, going: false, over: false, eyes: null, eyeProblem: '',
     };
@@ -643,7 +644,9 @@
       if (t.shift === null ? s === s : i % 10 === 0) align(t, i);
       guide(t, i);
     }
-    if (t.n + t.gone >= t.limit * Pitch.RATE) finish();
+    // In a lesson a sound may be held longer than the original: it stops when you do.
+    const done = lesson && t.semis.length > aim.count + 20 && t.semis.slice(-25).every(s => s !== s);
+    if (done || t.n + t.gone >= t.limit * Pitch.RATE) finish();
   }
 
   /*
@@ -948,7 +951,7 @@
     result.weak = same.map(v => v === false);
     $('strong-word').textContent = !aim.marks.length ? 'None' : !heard ? 'Not measured' : heard - weak.length + ' of ' + heard;
     $('strong-more').textContent = !aim.marks.length ? 'Nothing stands out clearly in the original.'
-      : (weak.length ? 'Yours was weaker at ' + weak.slice(0, 5).map(m => clock(m * FRAME)).join(', ') + (weak.length > 5 ? ' and more' : '') + '. ' : '')
+      : (weak.length ? 'Yours was weaker at ' + weak.slice(0, 5).map(m => clock(m.at * FRAME) + (m.why.length ? ' (' + m.why.join(', ') + ')' : '')).join(', ') + (weak.length > 5 ? ' and more' : '') + '. ' : '')
         + 'An estimate of the parts that are louder, longer or higher than the rest.';
   }
 
@@ -963,6 +966,8 @@
       $('time-word').textContent = Math.abs(late) < 0.25 ? 'On time' : late > 0 ? by + ' late' : by + ' early';
       $('time-more').textContent = long === null ? '' : Math.abs(long) < 15 ? 'You hold phrases about as long as the original.'
         : 'Your phrases are ' + Math.abs(long) + '% ' + (long < 0 ? 'shorter' : 'longer') + ' than the original.';
+      const held = Measure.lengths(aim.semis, yours.semis, c.shift, c.late, aim.words).slice(0, 3).sort((a, b) => a.from - b.from);
+      if (held.length) $('time-more').textContent += ' ' + held.map(v => 'At ' + clock(v.from * FRAME) + ' too ' + (v.yours < v.theirs ? 'short' : 'long') + ': ' + v.yours.toFixed(1) + ' s, the original ' + v.theirs.toFixed(1) + ' s.').join(' ');
     }
     const you = c.yours, them = c.original;
     $('result').classList.remove('alone');
