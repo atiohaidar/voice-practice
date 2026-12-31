@@ -46,6 +46,7 @@
     $('legend-yours').hidden = line || !(match || (camera && end));
     $('legend-yours').textContent = match ? 'You, on the path' : 'Your voice';
     $('legend-off').hidden = !match || line;
+    $('legend-strong').hidden = !match || !original || !original.marks.length;
     $('legend-looking').hidden = !(camera && end && result && result.eyes);
     $('play').hidden = !line;
     $('match').hidden = !(line || end);
@@ -65,7 +66,8 @@
     $('count').hidden = true;
     $('busy').hidden = true;
     if (!home && !past) graph.size();
-    $('seek').hidden = !(line || end) || graph.whole;
+    $('under').hidden = home || past;
+    if (!home && !past) zoom(1);
     say(home ? PRIVATE : '');
   }
 
@@ -87,6 +89,7 @@
     drop();
     pause();
     result = null;
+    graph.zoom = 1;
     show('home');
   }
 
@@ -106,6 +109,7 @@
       if (!hasVoice(a)) throw new Error('no-voice');
       original = trim(a);
       original.loud = loudness(original.semis, original.db);
+      original.marks = Measure.standOut(original);
       if (audio.src) URL.revokeObjectURL(audio.src);
       audio.src = URL.createObjectURL(file);
       $('file-name').textContent = file.name;
@@ -208,6 +212,7 @@
       fine: take(original.fine, 2), count, seconds: count * FRAME,
     };
     cut.loud = { db: cut.db, top: original.loud.top };
+    cut.marks = original.marks.filter(m => m >= a && m < a + length).map(m => Math.floor((m - a) / rate));
     return cut;
   }
 
@@ -215,8 +220,8 @@
     const seconds = step === 'result' ? result.seconds : original.seconds;
     place = Math.max(0, Math.min(seconds, t));
     $('seek').value = place;
-    if (step === 'result') graph.draw({ at: place, yours: result.semis, shift: result.shift, late: result.late, off: result.off, eyes: result.eyes, loud: result.loud, loudOriginal: mode === 'match' ? aim.loud : null });
-    else graph.draw({ at: place, now: !audio.paused || place > 0, part: [part.from, part.to], loudOriginal: original.loud });
+    if (step === 'result') graph.draw({ at: place, yours: result.semis, shift: result.shift, late: result.late, marks: mode === 'match' ? aim.marks : null, weak: result.weak, off: result.off, eyes: result.eyes, loud: result.loud, loudOriginal: mode === 'match' ? aim.loud : null });
+    else graph.draw({ at: place, now: !audio.paused || place > 0, part: [part.from, part.to], marks: original.marks, loudOriginal: original.loud });
   }
 
   function play() {
@@ -292,7 +297,7 @@
     else graph.loadFree(FRAME);
     show('live');
     clearNumbers();
-    graph.draw({ at: 0, now: match });
+    graph.draw({ at: 0, now: match, marks: match ? aim.marks : null });
     keepAwake(t);
     if (camera) await prepareEyes(t);
     if (take !== t) return;
@@ -434,7 +439,7 @@
       t.loud = { db: t.numbers.db, top: top === top ? (t.loud && t.loud.top === t.loud.top ? t.loud.top + (top - t.loud.top) * 0.3 : top) : NaN };
     }
     if (graph.free && t.frames % 6 === 0) graph.follow(t.semis.slice(-1500));
-    graph.draw({ at: Math.min(t.limit, t.n / Pitch.RATE, mode === 'match' ? aim.seconds : Infinity), now: true, yours: t.semis, shift: t.shown, late: t.shownLate, off: mode === 'match' ? t.off : null, hint: mode === 'match' ? t.hint : null,
+    graph.draw({ at: Math.min(t.limit, t.n / Pitch.RATE, mode === 'match' ? aim.seconds : Infinity), now: true, yours: t.semis, shift: t.shown, late: t.shownLate, marks: mode === 'match' ? aim.marks : null, off: mode === 'match' ? t.off : null, hint: mode === 'match' ? t.hint : null,
       loud: t.loud.top === t.loud.top ? t.loud : null, loudOriginal: mode === 'match' ? aim.loud : null });
     requestAnimationFrame(() => paint(t));
   }
@@ -618,7 +623,19 @@
     look(0);
   }
 
+  // Which strong parts of the original were weak in yours.
+  function tellStrong(c, yours) {
+    const same = Measure.sameStress(aim.marks, yours, c.pairs), heard = same.filter(v => v !== null).length;
+    const weak = aim.marks.filter((_, k) => same[k] === false);
+    result.weak = same.map(v => v === false);
+    $('strong-word').textContent = !aim.marks.length ? 'None' : !heard ? 'Not measured' : heard - weak.length + ' of ' + heard;
+    $('strong-more').textContent = !aim.marks.length ? 'Nothing stands out clearly in the original.'
+      : (weak.length ? 'Yours was weaker at ' + weak.slice(0, 5).map(m => clock(m * FRAME)).join(', ') + (weak.length > 5 ? ' and more' : '') + '. ' : '')
+        + 'An estimate of the parts that are louder, longer or higher than the rest.';
+  }
+
   function tellMatch(c, yours) {
+    tellStrong(c, yours);
     const tune = Measure.tune(aim.semis, yours.semis, c.shift, c.pairs), time = Measure.timing(aim.semis, yours.semis, c.late);
     remember(c.score, tune);
     $('tune-word').textContent = tune === null ? 'Not measured' : Math.round(tune * 100) + '% on the path';
@@ -771,15 +788,46 @@
     look(t);
   });
 
+  // Zoom: the buttons, two fingers, or Ctrl and the mouse wheel.
+  function zoom(times) {
+    const open = graph.zoomBy(times);
+    $('zoom-in').disabled = !open.closer;
+    $('zoom-out').disabled = !open.wider;
+    $('seek').hidden = !(step === 'line' || step === 'result') || graph.whole;
+    if (times !== 1) graph.draw();
+  }
+  $('zoom-in').addEventListener('click', () => zoom(1.5));
+  $('zoom-out').addEventListener('click', () => zoom(1 / 1.5));
+  $('graph').addEventListener('wheel', e => {
+    if (!e.ctrlKey) return;
+    e.preventDefault();
+    zoom(Math.exp(-Math.max(-50, Math.min(50, e.deltaY)) / 150));
+  }, { passive: false });
+  const fingers = new Map();
+  let apart = 0;
+  const between = () => { const [a, b] = [...fingers.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+
   // Swipe along a long recording.
   let hold = null;
   $('graph').addEventListener('pointerdown', e => {
+    fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (fingers.size === 2) { hold = null; apart = between(); }
+    if (fingers.size > 1) return;
     if ((step === 'line' || step === 'result') && !graph.whole) { pause(); hold = { x: e.clientX, at: place }; }
   });
   addEventListener('pointermove', e => {
+    if (fingers.has(e.pointerId)) {
+      fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (fingers.size === 2) {
+        const now = between();
+        if (apart > 0 && now > 0) zoom(now / apart);
+        apart = now;
+        return;
+      }
+    }
     if (hold && (step === 'line' || step === 'result')) look(hold.at - (e.clientX - hold.x) / graph.inner * graph.visible);
   });
-  for (const end of ['pointerup', 'pointercancel']) addEventListener(end, () => { hold = null; });
+  for (const end of ['pointerup', 'pointercancel']) addEventListener(end, e => { hold = null; fingers.delete(e.pointerId); });
 
   // Drop a file anywhere on the page.
   addEventListener('dragover', e => { e.preventDefault(); $('stage').classList.add('over'); });
@@ -790,7 +838,7 @@
     if (!take && e.dataTransfer.files[0]) openFile(e.dataTransfer.files[0]);
   });
 
-  addEventListener('resize', () => { if (step === 'line' || step === 'result') $('seek').hidden = graph.whole; });
+  addEventListener('resize', () => { if (step !== 'home' && step !== 'past') zoom(1); });
   addEventListener('pagehide', () => { if (take) giveUp(); });
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => graph.draw());
   show('home');

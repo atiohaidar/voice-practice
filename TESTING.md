@@ -15,6 +15,8 @@ Not tested yet: a real microphone, a real camera, and Chrome on an Android phone
 | Vibrato | Songs sung with and without it (VocalSet) | Found in 97%, wrongly found in 3%. On scales 91% and 15% |
 | Long notes | Long straight notes by professionals (VocalSet) | At least 9 in 10 called steady. No recordings labelled "shaky" were found |
 | Colour and hints while matching | 4 real recordings copied in a higher voice, 0 to 1 s late (FLEURS) | 0 to 2% wrongly shown as off the path, no wrong hints. With 1.5 s made too high, "Lower" came up in both tests |
+| Strong parts, stressed words | 326 English sentences with labelled emphasis, one speaker (EMNS) | Not reliable: a mark is on an emphasised word 43% of the time, by chance 29%. Even with 16 properties of the sound, the surest marks reached about 50% |
+| Strong parts, yours next to the original | 160 of the same sentences, copied in another voice, room and loudness | Wrongly called weaker: 2%. Made weaker on purpose: noticed in 86% |
 | Timing | One recording, moved by 0 to 1.3 s | Exact in the calculation. In the browser about 0.2 s off |
 | Speed | 88 Indonesian recordings (FLEURS), syllables counted from the text | Counts 87% of the syllables, usually 78 to 96%. Fair for comparing two recordings, not an exact count. Long sung notes can count as more than one beat |
 | Breath | | Not proven: no recordings with known answers |
@@ -31,5 +33,6 @@ The limits for vibrato and speed, and the rules of the score were chosen while l
 - vocadito, https://zenodo.org/records/5578807, CC BY 4.0
 - PTDB-TUG, https://www.spsc.tugraz.at, ODbL 1.0 and DbCL 1.0
 - FLEURS, https://huggingface.co/datasets/google/fleurs, CC BY 4.0
+- EMNS, https://www.openslr.org/136, Apache 2.0
 - FDA evaluation database, University of Edinburgh. It names no license. Used to choose one number in the pitch reader.
 - Columbia Gaze, non-commercial use only. Used to measure the eye check.

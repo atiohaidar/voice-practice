@@ -7,6 +7,8 @@
   const NOW_AT = 0.38;       // where "now" sits when scrolling, so the next part is visible
   const FREE_AT = 0.82;      // the same without an original, because there is no next part
   const TOP = 20, BOTTOM = 34, LEFT = 74, SIDE = 14;
+  const CLOSEST = 6;         // how far you can zoom in
+  const WIDEST = 0.25;       // and out: further than this, speech is only a grey block
   const LEAST = 14;          // semitones from the bottom to the top, at least
   const WEIGHT = Array.from({ length: 17 }, (_, i) => Math.exp(-((i - 8) ** 2) / 18));
 
@@ -15,6 +17,7 @@
       this.canvas = canvas;
       this.ctx = canvas.getContext('2d');
       this.view = { at: 0 };
+      this.zoom = 1;
       this.size();
       if (window.ResizeObserver) new ResizeObserver(() => { this.size(); this.draw(); }).observe(canvas);
       const dark = window.matchMedia && matchMedia('(prefers-color-scheme: dark)');
@@ -123,8 +126,54 @@
     }
 
     get inner() { return this.w - LEFT - SIDE; }
-    get whole() { return !this.free && this.seconds * TIGHT <= this.inner; }
-    get visible() { return this.whole ? this.seconds : this.inner / PER_SECOND; }
+    get whole() { return !this.free && this.visible >= this.seconds - 0.001; }
+    // Seconds on the screen.
+    get visible() {
+      const normal = !this.free && this.seconds * TIGHT <= this.inner ? this.seconds : this.inner / PER_SECOND;
+      return this.free ? normal / this.zoom : Math.min(this.seconds, normal / this.zoom);
+    }
+
+    // Zooms in (more than 1) or out, as far as it makes sense. Returns which ways are still open.
+    zoomBy(times) {
+      const now = this.visible * this.zoom;                       // seconds on the screen without zoom
+      const least = this.free ? WIDEST : Math.max(WIDEST, Math.min(1, (this.whole ? this.inner / PER_SECOND : now) / this.seconds));
+      const from = this.whole && times > 1 ? Math.max(this.zoom, least) : this.zoom;
+      this.zoom = Math.max(least, Math.min(CLOSEST, from * times));
+      return { closer: this.zoom < CLOSEST - 0.001, wider: !this.whole && this.zoom > least + 0.001 };
+    }
+
+    /*
+      The heights on the screen. Zooming in also makes the ups and downs bigger, half as fast as the time.
+      Then not everything fits, so the picture moves along with the voice you look at. What is on the
+      screen always fits, so no top is cut off.
+    */
+    aim(v) {
+      if (this.lo === null) return;
+      const base = this.hi - this.lo;
+      let span = base / Math.sqrt(Math.max(1, this.zoom));
+      let middle = (this.lo + this.hi) / 2;
+      if (span < base) {
+        const own = !this.semis.length, list = own ? v.yours || [] : this.semis;
+        const some = [];
+        for (let i = Math.max(0, Math.floor(this.start / this.frame)); i < Math.min(list.length, (this.start + this.visible) / this.frame); i++) if (list[i] === list[i]) some.push(list[i]);
+        if (some.length) {
+          const least = Pitch.percentile(some, 0), most = Pitch.percentile(some, 1);
+          span = Math.min(base, Math.max(span, (most - least) * 1.2));
+          middle = (least + most) / 2;
+        }
+        middle = Math.max(this.lo + span / 2, Math.min(this.hi - span / 2, middle));
+        const now = performance.now();
+        if (now - (this.aimed || 0) < 120) {                       // slides while it runs
+          middle = this.middle + (middle - this.middle) * 0.08;
+          span = this.span + (span - this.span) * 0.08;
+        }
+        this.aimed = now;
+      }
+      this.middle = middle;
+      this.span = span;
+      this.low = middle - span / 2;
+      this.high = middle + span / 2;
+    }
 
     // Seconds at the left edge for the moment being looked at.
     left(at) {
@@ -135,7 +184,7 @@
 
     x(t) { return LEFT + (t - this.start) / this.visible * this.inner; }
     y(s) {
-      const k = (s - this.lo) / (this.hi - this.lo);
+      const k = (s - this.low) / (this.high - this.low);
       return this.h - BOTTOM - Math.max(-0.04, Math.min(1.04, k)) * (this.h - TOP - BOTTOM);
     }
 
@@ -151,6 +200,8 @@
       if (to <= from) return;
       const v = path ? semis.subarray(from, to) : this.smooth(semis, from, to);
       g.lineCap = g.lineJoin = 'round';
+      width *= Math.max(0.4, Math.min(1, Math.sqrt(this.zoom)));
+      const skip = Math.max(1, Math.floor(0.7 / (this.frame / this.visible * this.inner)));     // zoomed out, many points share a pixel
       const thick = i => {
         if (!loud) return width;
         const k = Math.max(0, Math.min(1, (loud.db[i] - loud.top + 24) / 24));
@@ -158,11 +209,11 @@
       };
       // One stroke goes on while the colour and the thickness stay the same, which keeps slow phones quick.
       let last = -9, px = 0, py = 0, size = 0, pen = '';
-      for (let i = from; i < to; i++) {
+      for (let i = from; i < to; i += skip) {
         const s = v[i - from];
         if (s !== s) continue;
         const x = this.x((i + 0.5) * this.frame - late), y = this.y(s - shift);
-        const joined = i - last === 1, now = thick(i);
+        const joined = i - last <= skip, now = thick(i);
         size = joined ? size + (now - size) * 0.2 : now;        // changes smoothly
         const colour = path ? this.c.original : off && off[i] ? this.c.off : this.c.yours;
         const wide = Math.round(size * 2) / 2, next = colour + wide;
@@ -178,6 +229,29 @@
         px = x; py = y; last = i;
       }
       if (pen) g.stroke();
+    }
+
+    // A small arrow above the parts that stand out. Yellow and open where yours did not.
+    marks(list, weak) {
+      const g = this.ctx;
+      list.forEach((m, k) => {
+        const x = this.x((m + 0.5) * this.frame);
+        let s = NaN;
+        for (let i = Math.max(0, m - 5); i <= m + 5 && i < this.semis.length; i++) if (!(this.semis[i] <= s)) s = this.semis[i] === this.semis[i] ? this.semis[i] : s;
+        if (s !== s || x < LEFT || x > this.w - SIDE) return;
+        const y = Math.max(12, this.y(s) - 14), missed = weak && weak[k];
+        g.beginPath();
+        g.moveTo(x - 6, y - 9);
+        g.lineTo(x + 6, y - 9);
+        g.lineTo(x, y);
+        g.closePath();
+        g.lineWidth = 2;
+        g.lineJoin = 'round';
+        g.fillStyle = missed ? this.c.surface : this.c.text;
+        g.strokeStyle = missed ? this.c.off : this.c.text;
+        g.fill();
+        g.stroke();
+      });
     }
 
     // Tells you where to go, on the other side of your point, so it does not cover the path.
@@ -216,7 +290,11 @@
 
     places() {
       const top = TOP + 8, bottom = this.h - BOTTOM - 8;
-      return [['High', top], ['Middle', (top + bottom) / 2], ['Low', bottom]];
+      const list = [['High', top], ['Middle', (top + bottom) / 2], ['Low', bottom]];
+      if (this.lo === null || this.lo === undefined || this.zoom <= 1) return list;
+      const full = this.h - TOP - BOTTOM;
+      return list.map(([name, y]) => [name, this.h - BOTTOM - ((this.h - BOTTOM - y) / full * (this.hi - this.lo) + this.lo - this.low) / (this.high - this.low) * full])
+        .filter(([, y]) => y > 8 && y < this.h - 28);
     }
 
     // Faint lines at the words High, Middle and Low.
@@ -258,6 +336,7 @@
       view.yours  your line, view.shift moves it to the height of the original
       view.late   moves your line back by so many seconds, onto the part you were following
       view.off    for every point of your line, 1 when it is off the path
+      view.marks  the parts of the path that stand out, view.weak says which of them yours missed
       view.hint   where to go: { up, much }
       view.loud, view.loudOriginal   { db, top } of each line, for its thickness
     */
@@ -266,6 +345,7 @@
       if (!this.semis) return;
       const v = this.view, g = this.ctx;
       this.start = this.left(v.at || 0);
+      this.aim(v);
       g.clearRect(0, 0, this.w, this.h);
 
       g.save();
@@ -298,6 +378,7 @@
           if (v.yours[j] === v.yours[j] && j >= 0) spot = this.y(v.yours[j] - (v.shift || 0));
         }
       }
+      if (v.marks) this.marks(v.marks, v.weak);
       if (v.hint) this.hint(v.hint, this.x(v.at - (v.late || 0)), spot);
       g.restore();
 

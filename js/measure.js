@@ -152,13 +152,78 @@
     return drops.length ? { drop: Pitch.median(drops), longest, count: drops.length } : null;
   }
 
+  /*
+    Parts that stand out, a rough estimate of what is stressed. The sound is cut into bumps of loudness,
+    close to syllables. Each bump gets points for being louder, longer and higher than the bumps up to
+    3 seconds around it. Only one recording is compared with itself, so the microphone does not matter.
+  */
+  function bumps(a) {
+    const n = a.count * 2, half = 5, DIP = 3, loud = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      let s = 0, c = 0;
+      for (let k = Math.max(0, i - half); k <= i + half && k < n; k++) { s += a.fine[k]; c++; }
+      loud[i] = s / c;
+    }
+    const hills = [];
+    let top = -Infinity, at = 0, low = 0, lowAt = 0, up = true;
+    for (let i = 0; i < n; i++) {
+      const v = loud[i];
+      if (up) {
+        if (v > top) { top = v; at = i; }
+        else if (v < top - DIP) { hills.push({ at, top, from: lowAt, to: n }); up = false; low = v; lowAt = i; }
+      } else if (v < low) { low = v; lowAt = i; }
+      else if (v > low + DIP) { hills[hills.length - 1].to = lowAt; up = true; top = v; at = i; }
+    }
+    if (up) hills.push({ at, top, from: lowAt, to: n });
+    const list = [];
+    for (const h of hills) {
+      let l = h.at, r = h.at;
+      while (l > h.from && loud[l - 1] > h.top - 8) l--;
+      while (r < h.to - 1 && loud[r + 1] > h.top - 8) r++;
+      const tone = Array.from(a.semis.slice(l >> 1, (r >> 1) + 1)).filter(s => s === s);
+      if (tone.length > 1) list.push({ at: h.at >> 1, louder: h.top, longer: Math.log(r - l + 4), higher: Pitch.percentile(tone, 0.9), points: 0 });
+    }
+    if (list.length < 4) return [];
+    for (const what of ['louder', 'longer', 'higher']) {
+      const extra = list.map(b => {
+        const near = list.filter(c => c !== b && Math.abs(c.at - b.at) < frames(3)).map(c => c[what]);
+        return near.length > 1 ? b[what] - Pitch.median(near) : 0;
+      });
+      // In a flat recording nothing stands out, so small differences don't count as big ones.
+      const usual = Math.max({ louder: 3, longer: 0.25, higher: 1 }[what], Math.sqrt(mean(extra.map(v => v * v))));
+      list.forEach((b, i) => { b.points += Math.max(-2, Math.min(3, extra[i] / usual)); });
+    }
+    return list;
+  }
+
+  // The clearest ones: at least 0.8 s apart and not more than one in 2 seconds. In frames.
+  function standOut(a) {
+    const out = [];
+    for (const b of bumps(a).sort((p, q) => q.points - p.points)) {
+      if (b.points < 2.5 || out.length >= Math.max(1, a.count * FRAME / 2)) break;
+      if (out.every(o => Math.abs(o - b.at) >= frames(0.8))) out.push(b.at);
+    }
+    return out.sort((p, q) => p - q);
+  }
+
+  // For every part that stands out in the original: does it stand out in yours too? null when you were silent there.
+  function sameStress(marks, yours, pairs) {
+    const mine = bumps(yours);
+    return marks.map(m => {
+      const there = pairs.filter(([i]) => Math.abs(i - m) <= 2).map(p => p[1]);
+      if (!mine.length || !there.some(j => yours.semis[j] === yours.semis[j])) return null;
+      const at = Pitch.median(there), near = mine.filter(b => Math.abs(b.at - at) <= frames(0.16));
+      return near.some(b => b.points > 1.5);
+    });
+  }
+
   // Range: between which heights the voice is 96% of the time, so stray points do not count.
   function range(semis) {
     const v = Array.from(semis).filter(s => s === s);
     return v.length < frames(1) ? null : { low: Pitch.percentile(v, 0.02), high: Pitch.percentile(v, 0.98) };
   }
 
-  const api = { phrases, tune, timing, longNotes, breath, range, offPath };
+  const api = { phrases, tune, timing, longNotes, breath, range, offPath, standOut, sameStress };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Measure = api;
 })(typeof self !== 'undefined' ? self : this);

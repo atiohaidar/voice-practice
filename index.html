@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500&family=Nunito:wght@700;800&display=swap">
-  <link rel="stylesheet" href="style.css?v=9">
+  <link rel="stylesheet" href="style.css?v=10">
 </head>
 <body>
   <main id="app" data-step="upload">
@@ -59,7 +59,13 @@
       <div class="count" id="count" hidden aria-hidden="true"></div>
     </section>
 
-    <input id="seek" class="seek" type="range" min="0" max="1" step="0.01" value="0" aria-label="Move along the recording" hidden>
+    <div class="under" id="under" hidden>
+      <input id="seek" class="seek" type="range" min="0" max="1" step="0.01" value="0" aria-label="Move along the recording" hidden>
+      <div class="zoom" role="group" aria-label="Zoom">
+        <button type="button" id="zoom-out" aria-label="Zoom out"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 10h11"/></svg></button>
+        <button type="button" id="zoom-in" aria-label="Zoom in"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 10h11M10 4.5v11"/></svg></button>
+      </div>
+    </div>
 
     <!-- Practise one part of the uploaded voice -->
     <section class="part" id="part" aria-label="Practise a part" hidden>
@@ -79,6 +85,7 @@
       <li class="is-original" id="legend-original">Path to follow</li>
       <li class="is-yours" id="legend-yours">Your voice</li>
       <li class="is-off" id="legend-off">Off the path</li>
+      <li class="is-strong" id="legend-strong">Stands out</li>
       <li class="is-loud" id="legend-loud">Thicker is louder</li>
       <li class="is-looking" id="legend-looking">Looking at the camera</li>
     </ul>
@@ -95,6 +102,7 @@
       <dl class="facts">
         <div class="only-match"><dt>Accuracy</dt><dd><strong id="tune-word"></strong><span id="tune-more"></span></dd></div>
         <div class="only-match"><dt>Timing</dt><dd><strong id="time-word"></strong><span id="time-more"></span></dd></div>
+        <div class="only-match"><dt>Strong parts</dt><dd><strong id="strong-word"></strong><span id="strong-more"></span></dd></div>
         <div><dt>Loudness</dt><dd><strong id="loud-word"></strong><span id="loud-more"></span></dd></div>
         <div><dt>Speed</dt><dd><strong id="speed-word"></strong><span id="speed-more"></span></dd></div>
         <div><dt>Pauses</dt><dd><strong id="pause-word"></strong><span id="pause-more"></span></dd></div>
@@ -145,11 +153,11 @@
     </section>
   </main>
 
-  <script src="js/pitch.js?v=9"></script>
-  <script src="js/measure.js?v=9"></script>
-  <script src="js/graph.js?v=9"></script>
-  <script src="js/mic.js?v=9"></script>
-  <script src="js/eyes.js?v=9"></script>
-  <script src="js/app.js?v=9"></script>
+  <script src="js/pitch.js?v=10"></script>
+  <script src="js/measure.js?v=10"></script>
+  <script src="js/graph.js?v=10"></script>
+  <script src="js/mic.js?v=10"></script>
+  <script src="js/eyes.js?v=10"></script>
+  <script src="js/app.js?v=10"></script>
 </body>
 </html>
