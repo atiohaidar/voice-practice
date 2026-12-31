@@ -22,7 +22,7 @@
   }
 
   function ask(sound, onStep) {
-    if (!worker) worker = new Worker('js/words-worker.js?v=3', { type: 'module' });
+    if (!worker) worker = new Worker('js/words-worker.js?v=4', { type: 'module' });
     return new Promise((yes, no) => {
       worker.onerror = e => { worker = null; no(new Error(e.message || 'worker')); };
       worker.onmessage = ({ data }) => {

@@ -278,7 +278,8 @@
   // ---- Comparing two recordings ----
 
   const STEP = 2;                          // compare every 40 ms
-  const BAND = Math.round(0.8 / (STEP * FRAME_SEC));   // you may be up to 0.8 seconds early or late
+  const LATE = Math.round(1.6 / (STEP * FRAME_SEC));   // your whole take may start up to 1.6 seconds early or late
+  const BAND = Math.round(0.4 / (STEP * FRAME_SEC));   // after that, each part may be 0.4 seconds off
   const BEND = 0.12;                       // small cost for stretching time, so a wrong tune can't be bent to fit
   const FAR = 6;                           // a miss of 6 semitones or more counts as 6
 
@@ -303,7 +304,7 @@
         if (j < 0 || j >= m) continue;
         const a = r[i], b = u[j] - shift;
         const hasA = a === a, hasB = b === b;
-        const cost = hasA && hasB ? Math.min(Math.abs(a - b), FAR) / FAR : (hasA || hasB ? 0.5 : 0);
+        const cost = hasA && hasB ? Math.min(Math.abs(a - b), FAR) / FAR : (hasA || hasB ? 1 : 0);      // a voice where the other is silent
         let best, dir = 0;
         if (i === 0 && j === 0) best = 0;
         else {
@@ -333,12 +334,41 @@
   /*
     Match score, 0 to 100.
     1. Your whole line is moved up or down to sit on the original, so a high or low voice is fine.
-    2. The two are lined up in time, up to 0.8 seconds early or late.
+    2. The two are lined up in time. Starting late does not cost points, Timing shows that.
     3. The score is how much of the original's up and down your line follows.
        A flat voice follows none of it, so it gets about 0.
     4. Staying silent where the original has a voice lowers the score.
   */
   function matchScore(r, u) {
+    const late = lateness(r, u);
+    // Moves your line by the time you were late, then compares.
+    const moved = Array.from(r, (_, i) => (u[i + late] === undefined ? NaN : u[i + late]));
+    const found = scoreAt(r, moved);
+    if (!found) return null;
+    found.late = late;
+    found.pairs = found.pairs.map(([i, j]) => [i, j + late]).filter(p => p[1] >= 0 && p[1] < u.length);
+    return found;
+  }
+
+  // The delay, in steps, at which the two lines agree best.
+  function lateness(r, u) {
+    const level = list => median(list.filter(v => v === v));
+    const shift = level(u) - level(r);
+    let best = 0, least = Infinity;
+    for (let k = -LATE; k <= LATE; k++) {
+      let cost = 0;
+      for (let i = 0; i < r.length; i++) {
+        const a = r[i], b = u[i + k];
+        const hasA = a === a, hasB = b !== undefined && b === b;
+        cost += hasA && hasB ? Math.min(Math.abs(b - shift - a), FAR) / FAR : (hasA || hasB ? 1 : 0);
+      }
+      cost *= 1 + 0.004 * Math.abs(k);     // when it makes no difference, stay close to zero
+      if (cost < least) { least = cost; best = k; }
+    }
+    return best;
+  }
+
+  function scoreAt(r, u) {
     const rv = r.filter(v => v === v), uv = u.filter(v => v === v);
     if (rv.length < 8 || uv.length < 8) return null;
     let shift = median(uv) - median(rv), pairs;
@@ -453,6 +483,7 @@
     return {
       score: match.score,
       shift: match.shift,
+      late: match.late * STEP,             // in frames
       pairs: match.pairs.map(([i, j]) => [i * STEP + firstFrame, j * STEP]),
       original: describe(original, firstFrame, to),
       yours: describe(yours),

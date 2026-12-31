@@ -41,9 +41,9 @@
     $('graph').hidden = home;
     $('camera').hidden = !(live && camera);
     $('file-name').hidden = home || past || !match;
-    $('legend').hidden = home || past || !(match || (camera && end));
+    $('legend').hidden = home || past;
     $('legend-original').hidden = !match;
-    $('legend-yours').hidden = line;
+    $('legend-yours').hidden = line || !(match || (camera && end));
     $('legend-looking').hidden = !(camera && end && result && result.eyes);
     $('play').hidden = !line;
     $('match').hidden = !(line || end);
@@ -105,6 +105,7 @@
       if (!hasVoice(a)) throw new Error('no-voice');
       original = trim(a);
       original.sound = sound;
+      original.loud = loudness(original.semis, original.db);
       if (audio.src) URL.revokeObjectURL(audio.src);
       audio.src = URL.createObjectURL(file);
       $('file-name').textContent = file.name;
@@ -176,6 +177,9 @@
     audio.playbackRate = part.rate;          // browsers keep the height of the voice when it is slowed down
   }
 
+  // For the thickness of a line: how loud each moment is, and how loud the voice gets.
+  const loudness = (semis, db) => ({ db, top: Pitch.percentile(Array.from(db).filter((_, i) => semis[i] === semis[i]), 0.95) });
+
   const clock = s => Math.floor(s / 60) + ':' + (s % 60).toFixed(1).padStart(4, '0');
 
   function movePart(which, value) {
@@ -198,18 +202,20 @@
       for (let i = 0; i < out.length; i++) out[i] = list[a * many + Math.floor(i * rate)];
       return out;
     };
-    return {
+    const cut = {
       semis: take(original.semis, 1), db: take(original.db, 1), sounding: take(original.sounding, 1),
       fine: take(original.fine, 2), count, seconds: count * FRAME,
     };
+    cut.loud = { db: cut.db, top: original.loud.top };
+    return cut;
   }
 
   function look(t) {
     const seconds = step === 'result' ? result.seconds : original.seconds;
     place = Math.max(0, Math.min(seconds, t));
     $('seek').value = place;
-    if (step === 'result') graph.draw({ at: place, yours: result.semis, shift: result.shift, eyes: result.eyes });
-    else graph.draw({ at: place, now: !audio.paused || place > 0, part: [part.from, part.to] });
+    if (step === 'result') graph.draw({ at: place, yours: result.semis, shift: result.shift, eyes: result.eyes, loud: result.loud, loudOriginal: mode === 'match' ? aim.loud : null });
+    else graph.draw({ at: place, now: !audio.paused || place > 0, part: [part.from, part.to], loudOriginal: original.loud });
   }
 
   function play() {
@@ -372,8 +378,14 @@
       t.shown += (t.shift - t.shown) * 0.12;
     }
     t.frames = (t.frames || 0) + 1;
+    if (t.frames % 30 === 1 || !t.loud) {
+      const from = Math.max(0, t.semis.length - 1500);
+      const top = loudness(t.semis.slice(from), t.numbers.db.slice(from)).top;
+      t.loud = { db: t.numbers.db, top: top === top ? (t.loud && t.loud.top === t.loud.top ? t.loud.top + (top - t.loud.top) * 0.3 : top) : NaN };
+    }
     if (graph.free && t.frames % 6 === 0) graph.follow(t.semis.slice(-1500));
-    graph.draw({ at: Math.min(t.limit, t.n / Pitch.RATE, mode === 'match' ? aim.seconds : Infinity), now: true, yours: t.semis, shift: t.shown });
+    graph.draw({ at: Math.min(t.limit, t.n / Pitch.RATE, mode === 'match' ? aim.seconds : Infinity), now: true, yours: t.semis, shift: t.shown,
+      loud: t.loud.top === t.loud.top ? t.loud : null, loudOriginal: mode === 'match' ? aim.loud : null });
     requestAnimationFrame(() => paint(t));
   }
 
@@ -505,7 +517,7 @@
     }
     c.yours = t.numbers.read(t.semis) || Pitch.describe(yours);     // the same numbers as in More info
     const eyes = t.eyes && t.eyes.spans.length ? t.eyes.spans : null;
-    result = { semis: yours.semis, shift: match ? c.shift : 0, seconds: match ? aim.seconds : yours.seconds, eyes, sound: t.x.slice(0, t.n) };
+    result = { semis: yours.semis, shift: match ? c.shift : 0, seconds: match ? aim.seconds : yours.seconds, eyes, loud: loudness(yours.semis, yours.db), sound: t.x.slice(0, t.n) };
     if (!match) graph.endFree(yours.semis, yours.seconds);
     $('seek').max = result.seconds;
     show('result');
@@ -519,7 +531,7 @@
   }
 
   function tellMatch(c, yours) {
-    const tune = Measure.tune(aim.semis, yours.semis, c.shift, c.pairs), time = Measure.timing(aim.semis, yours.semis);
+    const tune = Measure.tune(aim.semis, yours.semis, c.shift, c.pairs), time = Measure.timing(aim.semis, yours.semis, c.late);
     remember(c.score, tune);
     $('tune-word').textContent = tune === null ? 'Not measured' : Math.round(tune * 100) + '% on the note';
     $('tune-more').textContent = 'Less than one semitone off. A higher or lower voice is fine.';

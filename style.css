@@ -132,6 +132,7 @@ progress { width: 200px; max-width: 60%; height: 6px; accent-color: var(--yours)
 .legend li::before { content: ""; width: 26px; border-radius: 4px; }
 .is-original::before { height: 7px; background: var(--original); }
 .is-yours::before { height: 3px; background: var(--yours); }
+.is-loud::before { height: 7px; background: linear-gradient(var(--muted), var(--muted)); clip-path: polygon(0 40%, 100% 0, 100% 100%, 0 60%); }
 
 .is-looking::before { height: 5px; background: var(--yours); opacity: .55; }
 

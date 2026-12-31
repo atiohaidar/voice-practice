@@ -41,14 +41,15 @@
   }
 
   // Timing: how late each phrase starts, in seconds, and how long it lasts next to the original.
-  function timing(original, yours) {
+  // `about` is how late the whole take is, in frames, so each phrase is looked for in the right place.
+  function timing(original, yours, about = 0) {
     const mine = phrases(yours), late = [], length = [];
     let next = 0;
     for (const [from, to] of phrases(original)) {
       let best = -1;
       for (let k = next; k < mine.length; k++) {
-        const gap = Math.abs(mine[k][0] - from);
-        if (gap <= frames(0.8) && (best < 0 || gap < Math.abs(mine[best][0] - from))) best = k;
+        const gap = Math.abs(mine[k][0] - from - about);
+        if (gap <= frames(0.8) && (best < 0 || gap < Math.abs(mine[best][0] - from - about))) best = k;
       }
       if (best < 0) continue;
       next = best + 1;
@@ -84,7 +85,7 @@
 
   /*
     Long notes: `wobble` is how far the held notes drift, in cents (100 cents is one semitone).
-    `vibrato` is the even, fast swing of 4 to 8 times a second. It does not count as wobble.
+    `vibrato` is the even, fast swing of 4 to 8 times a second, wide enough to hear. It does not count as wobble.
   */
   function longNotes(raw) {
     const { notes, slow } = held(raw, 0.7);
@@ -107,7 +108,7 @@
         s /= (swing.length - k) * power || 1;
         if (s > best) { best = s; lag = k; }
       }
-      if (best > 0.45 && size > 18) swings.push({ rate: 1 / (lag * FRAME), size });
+      if (best > 0.45 && size > 45) swings.push({ rate: 1 / (lag * FRAME), size });
     }
     return {
       count: notes.length, seconds: time, wobble: Pitch.median(drift),

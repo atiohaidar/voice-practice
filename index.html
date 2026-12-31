@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500&family=Nunito:wght@700;800&display=swap">
-  <link rel="stylesheet" href="style.css?v=3">
+  <link rel="stylesheet" href="style.css?v=4">
 </head>
 <body>
   <main id="app" data-step="upload">
@@ -79,6 +79,7 @@
     <ul class="legend" id="legend" hidden>
       <li class="is-original" id="legend-original">Original voice</li>
       <li class="is-yours" id="legend-yours">Your voice</li>
+      <li class="is-loud" id="legend-loud">Thicker is louder</li>
       <li class="is-looking" id="legend-looking">Looking at the camera</li>
     </ul>
 
@@ -89,7 +90,7 @@
       <div class="score" id="score-part">
         <h2 id="score-label">Match score</h2>
         <p class="score-number"><span id="score">0</span><small>%</small></p>
-        <p class="small">How closely your ups and downs follow the original. A higher or lower voice is fine.</p>
+        <p class="small">How closely your ups and downs follow the original. A higher or lower voice is fine. It does not check your words.</p>
       </div>
       <dl class="facts">
         <div class="only-match"><dt>Tune</dt><dd><strong id="tune-word"></strong><span id="tune-more"></span></dd></div>
@@ -149,12 +150,12 @@
     </section>
   </main>
 
-  <script src="js/pitch.js?v=3"></script>
-  <script src="js/measure.js?v=3"></script>
-  <script src="js/graph.js?v=3"></script>
-  <script src="js/mic.js?v=3"></script>
-  <script src="js/eyes.js?v=3"></script>
-  <script src="js/words.js?v=3"></script>
-  <script src="js/app.js?v=3"></script>
+  <script src="js/pitch.js?v=4"></script>
+  <script src="js/measure.js?v=4"></script>
+  <script src="js/graph.js?v=4"></script>
+  <script src="js/mic.js?v=4"></script>
+  <script src="js/eyes.js?v=4"></script>
+  <script src="js/words.js?v=4"></script>
+  <script src="js/app.js?v=4"></script>
 </body>
 </html>
