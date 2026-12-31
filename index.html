@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500&family=Nunito:wght@700;800&display=swap">
-  <link rel="stylesheet" href="style.css?v=20">
+  <link rel="stylesheet" href="style.css?v=21">
 </head>
 <body>
   <main id="app" data-step="upload">
@@ -75,6 +75,13 @@
       </div>
     </div>
 
+    <!-- Learning part by part -->
+    <section class="lesson" id="lesson" aria-label="Learn part by part" hidden>
+      <p class="lesson-head"><strong id="lesson-count"></strong> <span id="lesson-now"></span></p>
+      <div class="lesson-bar" id="lesson-bar" aria-hidden="true"></div>
+      <p class="lesson-say" id="lesson-say" role="status"></p>
+    </section>
+
     <!-- Practise one part of the uploaded voice -->
     <p class="part" id="part" role="status" hidden></p>
 
@@ -131,11 +138,16 @@
 
     <div class="actions" id="actions">
       <button type="button" class="button" id="play" title="Space. Arrow keys: half a second, further when you press quickly or hold, with Shift 0.1 second" hidden>Play</button>
+      <button type="button" class="button primary" id="learn" hidden>Learn it part by part</button>
       <button type="button" class="button" id="choose" aria-controls="part" title="Or hold Ctrl and drag on the graph. Keys [ and ] set the ends, Esc uses all of it" hidden>Practise a part</button>
       <button type="button" class="button primary" id="match" hidden>Match it with your voice</button>
       <button type="button" class="button primary" id="stop" title="Space" hidden>Stop</button>
+      <button type="button" class="button" id="again" hidden>Listen again</button>
+      <button type="button" class="button" id="slower" hidden>Try it slower</button>
+      <button type="button" class="button" id="next" hidden>Next part</button>
       <button type="button" class="button" id="more" aria-expanded="false" aria-controls="live" hidden>More info</button>
       <button type="button" class="button quiet" id="home" hidden>Start over</button>
+      <button type="button" class="button quiet" id="leave" hidden>Leave the lesson</button>
     </div>
 
     <!-- More info, while you speak -->
@@ -156,12 +168,12 @@
     </section>
   </main>
 
-  <script src="js/pitch.js?v=20"></script>
-  <script src="js/measure.js?v=20"></script>
-  <script src="js/graph.js?v=20"></script>
-  <script src="js/stretch.js?v=20"></script>
-  <script src="js/mic.js?v=20"></script>
-  <script src="js/eyes.js?v=20"></script>
-  <script src="js/app.js?v=20"></script>
+  <script src="js/pitch.js?v=21"></script>
+  <script src="js/measure.js?v=21"></script>
+  <script src="js/graph.js?v=21"></script>
+  <script src="js/stretch.js?v=21"></script>
+  <script src="js/mic.js?v=21"></script>
+  <script src="js/eyes.js?v=21"></script>
+  <script src="js/app.js?v=21"></script>
 </body>
 </html>

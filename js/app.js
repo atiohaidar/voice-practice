@@ -21,6 +21,7 @@
   let part = null;                   // { from, to, rate } in seconds of the original
   let step = 'home';
   let mode = 'match';
+  let lesson = null;                 // learning part by part: { pieces: [{ from, to, best, tries }], at }
   let take = null;                   // the recording being made now
   let result = null;                 // { semis, shift, seconds, eyes }
   let more = false;                  // is "More info" open while you speak
@@ -40,7 +41,7 @@
     $('graph').hidden = home;
     $('camera').hidden = !(live && camera);
     $('file-name').hidden = home || past || !match;
-    $('legend').hidden = home || past;
+    $('legend').hidden = home || past || !!lesson;
     $('legend-original').hidden = !match;
     $('legend-yours').hidden = line || !(match || (camera && end));
     $('legend-yours').textContent = match ? 'You, on the path' : 'Your voice';
@@ -54,6 +55,8 @@
     $('play').hidden = !line;
     $('match').hidden = !(line || end);
     $('match').textContent = end ? (mode === 'laptop' ? 'Listen again' : 'Try again') : 'Match it with your voice';
+    $('match').classList.toggle('primary', !line);
+    $('learn').hidden = !line;
     $('match').disabled = false;
     $('stop').hidden = !live;
     $('more').hidden = !(live || line) || mode === 'laptop';
@@ -71,7 +74,8 @@
     if (!home && !past) graph.size();
     $('under').hidden = home || past;
     if (!home && !past) zoom(1);
-    say(home ? PRIVATE : line ? (matchMedia('(pointer: coarse)').matches ? 'Hold, then drag on the graph to pick a part.' : 'Hold ' + (/Mac/.test(navigator.platform) ? '⌘' : 'Ctrl') + ' and drag on the graph to pick a part.') : '');
+    showLesson();
+    say(home ? PRIVATE : line && !lesson ? (matchMedia('(pointer: coarse)').matches ? 'Hold, then drag on the graph to pick a part.' : 'Hold ' + (/Mac/.test(navigator.platform) ? '⌘' : 'Ctrl') + ' and drag on the graph to pick a part.') : '');
   }
 
   function say(text, problem) {
@@ -91,7 +95,7 @@
     job++;
     drop();
     pause();
-    result = null;
+    result = lesson = null;
     graph.zoom = 1;
     show('home');
   }
@@ -177,7 +181,7 @@
   // The part changed: its times and its ups and downs in words.
   function setPart() {
     $('choose').textContent = choosing ? 'Use all of it' : 'Practise a part';
-    $('part').hidden = !(step === 'line' && choosing);
+    $('part').hidden = !(step === 'line' && choosing) || !!lesson;
     const a = Math.floor(part.from / FRAME), b = Math.ceil(part.to / FRAME), long = part.to - part.from;
     const shape = choosing && long <= 5 && graph.semis && graph.semis.length === original.count ? Measure.shape(graph.semis.subarray(a, b)) : null;
     $('part').textContent = choosing ? clock(part.from) + ' to ' + clock(part.to) + ', ' + long.toFixed(1) + ' seconds. ' + (shape || '') : '';
@@ -239,7 +243,7 @@
     const seconds = step === 'result' ? result.seconds : original.seconds;
     place = Math.max(0, Math.min(seconds, t));
     $('seek').value = place;
-    if (step === 'result') graph.draw({ at: place, yours: result.semis, shift: result.shift, late: result.late, marks: mode === 'match' ? aim.marks : null, words: mode === 'match' ? aim.words : null, weak: result.weak, off: result.off, eyes: result.eyes, loud: result.loud, hills: result.hills, loudOriginal: mode === 'match' ? aim.loud : null });
+    if (step === 'result') graph.draw({ at: place, now: !!lesson && playing(), done: true, part: result.spot, yours: result.semis, shift: result.shift, late: result.late, marks: mode === 'match' ? aim.marks : null, words: mode === 'match' ? aim.words : null, weak: result.weak, off: result.off, eyes: result.eyes, loud: result.loud, hills: result.hills, loudOriginal: mode === 'match' ? aim.loud : null });
     else graph.draw({ at: place, now: playing() || place > 0, part: [part.from, part.to], grips: choosing, marks: original.marks, words: original.words, loudOriginal: original.loud });
   }
 
@@ -284,7 +288,8 @@
     mine.next = speaker.currentTime + 0.03;
     const long = part.to - part.from;
     if (choosing && long <= 20) {                  // short: one piece that repeats by itself
-      const y = Stretch.cut(x, original.skip + part.from, original.skip + part.to, part.rate);
+      let y = Stretch.cut(x, original.skip + part.from, original.skip + part.to, part.rate);
+      if (lesson) y = joined([y, new Float32Array(BREATH * Stretch.RATE)]);        // time to take a breath
       const src = lay(mine, y, mine.next, (place - part.from) / part.rate, true);
       mine.loop = src.buffer.duration;
       mine.start = mine.next - Math.min(mine.loop - 0.01, (place - part.from) / part.rate);
@@ -341,7 +346,8 @@
   function pause() {
     const s = sounding;
     sounding = null;
-    $('play').textContent = 'Play';
+    $('play').textContent = step === 'result' ? 'Hear both' : 'Play';
+    $('lesson-now').textContent = '';
     if (!s) return;
     clearInterval(s.timer);
     if ($('note').textContent === 'Getting the sound ready.') say(s.note);
@@ -366,9 +372,14 @@
 
   function follow() {
     const s = sounding;
-    if (!s || !s.gain || step !== 'line') return;
+    if (!s || !s.gain || step !== (s.both ? 'result' : 'line')) return;
     const t = hearing(s);
-    if (s.loop) look(part.from + Math.max(0, t - s.start) % s.loop * part.rate);
+    if (s.both) {
+      const at = Math.max(0, t - s.start), you = at >= s.both;
+      if (at >= s.both + aim.seconds) { pause(); look(0); return; }
+      $('lesson-now').textContent = you ? 'Now: you' : 'Now: the original';
+      look(Math.min(aim.seconds, you ? at - s.both : at));
+    } else if (s.loop) look(Math.min(part.to, part.from + Math.max(0, t - s.start) % s.loop * part.rate));
     else {
       while (s.plan.length > 1 && t >= s.plan[0].end) s.plan.shift();
       const p = s.plan[0];
@@ -378,11 +389,140 @@
     requestAnimationFrame(follow);
   }
 
+  // ---- Learn part by part: listen, do it, hear both, and one thing to change ----
+
+  const GOOD = 75;                   // from this score on you can go to the next part
+  const BREATH = 0.7;                // seconds between two times of the same part
+
+  const joined = list => {
+    const out = new Float32Array(list.reduce((n, x) => n + x.length, 0));
+    let n = 0;
+    for (const x of list) { out.set(x, n); n += x.length; }
+    return out;
+  };
+
+  function learn() {
+    pause();
+    const now = place;
+    if (!original.pieces) original.pieces = Measure.pieces(original.semis, original.db).map(([a, b]) => ({ from: a * FRAME, to: Math.min(original.seconds, b * FRAME), best: null, tries: 0 }));
+    const pieces = original.pieces, at = pieces.findIndex(p => p.to > now);
+    lesson = { pieces, at: Math.max(0, at) };
+    listen();
+  }
+
+  // Shows and plays one part, again and again, until you are ready.
+  function listen(sounds = true) {
+    const p = lesson.pieces[lesson.at];
+    pause();
+    pick(p.from, p.to);
+    graph.zoom = 1;
+    graph.load(original.semis, original.seconds, FRAME, original.heights);
+    graph.zoom = Math.max(1, Math.min(6, graph.visible * 0.7 / (p.to - p.from)));
+    backToLine();
+    if (sounds) play();
+  }
+
+  function goToPiece(k) {
+    lesson.at = k;
+    part.rate = 1;
+    $('rate').textContent = 'Speed 1×';
+    listen();
+  }
+
+  function leave() {
+    pause();
+    lesson = null;
+    graph.zoom = 1;
+    unpick();
+    setRate(1);
+    backToLine();
+    look(place);
+  }
+
+  function showLesson() {
+    $('app').classList.toggle('lesson-on', !!lesson);
+    $('lesson').hidden = !lesson;
+    for (const id of ['again', 'next', 'leave', 'slower']) $(id).hidden = true;
+    if (!lesson) return;
+    const line = step === 'line', end = step === 'result', { pieces, at } = lesson, p = pieces[at];
+    const ready = end && result && result.score >= GOOD, last = at === pieces.length - 1;
+    for (const id of ['learn', 'choose', 'more', 'home', 'result', 'part']) $(id).hidden = true;
+    $('live').hidden = $('about').hidden = true;
+    $('play').hidden = step === 'live';
+    if (end) $('play').textContent = 'Hear both';
+    $('match').textContent = end ? 'Try again' : 'My turn';
+    $('match').classList.toggle('primary', !ready);
+    $('again').hidden = !end;
+    $('next').hidden = step === 'live' || (last && !end);
+    $('next').textContent = last ? 'Do all of it' : 'Next part';
+    $('next').classList.toggle('primary', !!ready);
+    $('slower').hidden = !(end && !ready && p.tries >= 2 && part.rate > 0.5);
+    $('leave').hidden = step === 'live';
+    const good = pieces.filter(q => q.best >= GOOD).length;
+    $('lesson-count').textContent = 'Part ' + (at + 1) + ' of ' + pieces.length + (good ? ', ' + good + ' good' : '');
+    $('lesson-now').textContent = '';
+    $('lesson-bar').replaceChildren(...pieces.map((q, k) => {
+      const i = document.createElement('i');
+      i.className = (q.best >= GOOD ? 'good' : q.tries ? 'tried' : '') + (k === at ? ' here' : '');
+      return i;
+    }));
+    if (line) $('lesson-say').textContent = 'Listen. When you have it in your ear, press “My turn”.';
+    if (step === 'live') $('lesson-say').textContent = 'Your turn. Follow the line.';
+    if (end) $('lesson-say').textContent = '';
+  }
+
+  // After your turn: how it went, the one thing to change, and both voices one after the other.
+  function judge(t, c, yours, by) {
+    const p = lesson.pieces[lesson.at], tip = Measure.advice(aim.semis, yours.semis, c.shift, c.pairs, aim.words);
+    p.tries++;
+    p.best = Math.max(p.best === null ? 0 : p.best, c.score);
+    result.score = c.score;
+    result.mine = t.x.slice(0, t.n);
+    result.by = by === by ? by : 0;
+    result.spot = tip ? [tip.from * FRAME, tip.to * FRAME] : null;
+    showLesson();
+    const ready = c.score >= GOOD, text = tip && tip.text;
+    $('lesson-say').textContent = c.score + '%. ' + (ready ? (text ? 'Good. To make it even better: ' + text[0].toLowerCase() + text.slice(1) : 'Very close to the original.')
+      : (c.score >= 50 ? 'Almost. ' : 'Not yet. ') + (text || 'Listen to both and follow the ups and downs.'));
+    look(0);
+    $(ready ? 'next' : 'match').focus({ preventScroll: true });
+    both();
+  }
+
+  // The original and then you, at the same loudness and from the same moment.
+  async function both() {
+    if (playing()) return pause();
+    const mine = sounding = { plan: [], last: -1, sources: [], note: '' };
+    $('play').textContent = 'Pause';
+    clearTimeout(resting);
+    if (navigator.audioSession) navigator.audioSession.type = 'playback';
+    if (!speaker) speaker = new (window.AudioContext || window.webkitAudioContext)();
+    const [x] = await Promise.all([original.full, speaker.resume()]).catch(() => [null]);
+    if (sounding !== mine) return;
+    if (!x || !result || !result.mine) return pause();
+    const R = Stretch.RATE, a = Stretch.cut(x, original.skip + part.from, original.skip + part.to, part.rate), b = new Float32Array(Math.round(aim.seconds * R));
+    const from = result.late * Pitch.RATE, step1 = Pitch.RATE / R, own = result.mine;
+    let peak = 0;
+    for (let i = 0; i < b.length; i++) {
+      const s = from + i * step1, k = Math.floor(s), y = own[k] || 0;
+      b[i] = y + ((own[k + 1] || 0) - y) * (s - k);
+      peak = Math.max(peak, Math.abs(b[i]));
+    }
+    const gain = Math.min(10 ** (-result.by / 20), 0.95 / Math.max(peak, 1e-6));
+    for (let i = 0; i < b.length; i++) b[i] *= gain * Math.min(1, i / 160, (b.length - i) / 160);
+    mine.gain = speaker.createGain();
+    mine.gain.connect(speaker.destination);
+    mine.both = a.length / R + 0.5;
+    mine.start = speaker.currentTime + 0.05;
+    lay(mine, joined([a, new Float32Array(R / 2), b]), mine.start, 0, false);
+    follow();
+  }
+
   // ---- Speak ----
 
   async function start(how) {
     if (take) return;
-    if (how === 'match' && part.to - part.from < 1) { say('This part is too short to match. Make it at least 1 second.', true); return; }
+    if (how === 'match' && part.to - part.from < (lesson ? 0.4 : 1)) { say('This part is too short to match. Make it at least 1 second.', true); return; }
     mode = how;
     if (how === 'match') aim = cutPart();
     const match = how === 'match', camera = how === 'camera', laptop = how === 'laptop';
@@ -418,6 +558,7 @@
       return;
     }
 
+    if (lesson) graph.zoom = 1;
     if (match) graph.load(aim.semis, aim.seconds, FRAME, original.heights);
     else graph.loadFree(FRAME);
     show('live');
@@ -428,11 +569,11 @@
     if (take !== t) return;
     if (match || t.eyes) {
       if (camera) scrollTo(0, 0);      // the numbers and the picture are at the top, by the lens
-      if (match) say('Follow the path with your voice.' + (part.rate < 1 ? ' It goes at ' + part.rate + '× speed.' : ''));
+      if (match && !lesson) say('Follow the path with your voice.' + (part.rate < 1 ? ' It goes at ' + part.rate + '× speed.' : ''));
       for (const n of ['3', '2', '1']) {
         $('count').hidden = false;
         $('count').textContent = n;
-        await new Promise(r => setTimeout(r, 800));
+        await new Promise(r => setTimeout(r, lesson ? 600 : 800));
         if (take !== t) return;
       }
       for (let i = 0; i < 30 && t.eyes && !t.eyes.ready; i++) {
@@ -749,7 +890,7 @@
 
   // Drops the recording and goes back to where it was started.
   function giveUp() {
-    if (mode === 'match') { drop(); backToLine(); } else home();
+    if (mode === 'match') { drop(); if (lesson) listen(); else backToLine(); } else home();
   }
 
   async function finish() {
@@ -762,11 +903,11 @@
     say('Working out your result.');
     const yours = await Pitch.analyse(t.x.slice(0, t.n));
     if (mine !== job) return;
-    const long = t.n > Pitch.RATE;
+    const long = t.n > Pitch.RATE * (lesson ? 0.5 : 1);
     const c = !long || !hasVoice(yours) ? null
       : match ? Pitch.compare(aim, yours, 0, aim.count) : {};
     if (!c) {
-      if (match) backToLine(); else home();
+      if (lesson) listen(false); else if (match) backToLine(); else home();
       say(long ? 'Your voice was not heard clearly. Move closer to the microphone and try again.'
         : 'That was too short. Try again and speak a little longer.', true);
       return;
@@ -784,6 +925,7 @@
     tellEyes(t);
     tellMore(yours);
     look(0);
+    if (lesson) judge(t, c, yours, by);
   }
 
   // The sound of the computer: the line stays to look back at, the sound itself is gone.
@@ -957,18 +1099,34 @@
   // The part is picked: hold the view on it and play it.
   function settle() {
     graph.hold([part.from, part.to]);
+    if (lesson) Object.assign(lesson.pieces[lesson.at], { from: part.from, to: part.to });
     look(part.from);
     play();
   }
   $('rate').addEventListener('click', () => setRate(RATES[(RATES.indexOf(part.rate) + 1) % RATES.length]));
   $('file').addEventListener('change', e => { openFile(e.target.files[0]); e.target.value = ''; e.target.blur(); });
-  $('play').addEventListener('click', play);
+  $('play').addEventListener('click', () => (step === 'result' ? both() : play()));
+  $('learn').addEventListener('click', learn);
+  $('again').addEventListener('click', () => listen());
+  $('slower').addEventListener('click', () => { part.rate = RATES[RATES.indexOf(part.rate) + 1]; $('rate').textContent = 'Speed ' + part.rate + '×'; listen(); });
+  $('next').addEventListener('click', () => {
+    if (lesson.at < lesson.pieces.length - 1) return goToPiece(lesson.at + 1);
+    leave();
+    look(0);
+    start('match');
+  });
+  $('leave').addEventListener('click', leave);
   $('match').addEventListener('click', () => start(mode));
   $('stop').addEventListener('click', finish);
   $('more').addEventListener('click', toggleMore);
   $('home').addEventListener('click', home);
   function goTo(t) {
     t = Math.max(0, Math.min(graph.seconds, t));
+    if (step === 'line' && lesson && (t < part.from || t > part.to)) {      // press on another part to go there
+      const k = lesson.pieces.findIndex(p => t < p.to);
+      if (k >= 0 && k !== lesson.at) goToPiece(k);
+      return;
+    }
     if (step === 'line' && choosing && (t < part.from || t > part.to)) unpick();
     const was = playing();
     if (was) pause();
@@ -1133,7 +1291,7 @@
     }
     hand.now = across(e);
     if (!hand.does && Math.abs(hand.now - hand.x) > (hand.touch ? 10 : 4)) {
-      if (!hand.picks || step !== 'line') { hand.does = 'swipe'; clearTimeout(hand.timer); pause(); if (step === 'line' && choosing && !graph.whole) { hand.at = graph.start + graph.visible * 0.38; unpick(); } } else beginPick();
+      if (!hand.picks || step !== 'line') { hand.does = 'swipe'; clearTimeout(hand.timer); if (lesson && step === 'line') { hand = null; return; } pause(); if (step === 'line' && choosing && !graph.whole) { hand.at = graph.start + graph.visible * 0.38; unpick(); } } else beginPick();
     }
     if (hand.does !== 'swipe') return;
     if (!graph.whole) look(hand.at - (hand.now - hand.x) / graph.inner * graph.visible);
@@ -1179,7 +1337,7 @@
       goTo(place + d);
     };
     const doing = {
-      ' ': line ? play : step === 'live' ? finish : null,
+      ' ': line ? play : step === 'live' ? finish : lesson && step === 'result' ? both : null,
       ArrowLeft: line || (step === 'result' && !graph.whole) ? () => to(-1) : null,
       ArrowRight: line || (step === 'result' && !graph.whole) ? () => to(1) : null,
       s: line ? () => $('rate').click() : null,
@@ -1187,7 +1345,7 @@
       '-': $('under').hidden ? null : () => zoom(1 / 1.5),
       '[': line ? () => { pause(); pick(place, choosing ? part.to : original.seconds); settle(); } : null,
       ']': line ? () => { pause(); const end = place; pick(part.from, end); settle(); } : null,
-      Escape: line && choosing ? () => { unpick(); look(place); } : null,
+      Escape: lesson && step !== 'live' ? leave : line && choosing ? () => { unpick(); look(place); } : null,
     }[key === '=' ? '+' : key === '_' ? '-' : key === 'S' ? 's' : key];
     if (!doing) return;
     e.preventDefault();
@@ -1195,7 +1353,7 @@
     doing();
   }, true);
   // Some browsers press the focused button when Space comes up.
-  addEventListener('keyup', e => { if (e.key === ' ' && !own(e) && (step === 'line' || step === 'live')) e.preventDefault(); }, true);
+  addEventListener('keyup', e => { if (e.key === ' ' && !own(e) && (step === 'line' || step === 'live' || lesson)) e.preventDefault(); }, true);
 
   // Drop a file anywhere on the page.
   addEventListener('dragover', e => { e.preventDefault(); $('stage').classList.add('over'); });

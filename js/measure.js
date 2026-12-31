@@ -404,13 +404,94 @@
     });
   }
 
+  /*
+    Cuts a recording into pieces to learn one by one, as [from, to] in frames. A cut goes where the voice
+    is silent or softest, so mostly at a breath. Pieces of 2 to 6 seconds are best to remember.
+  */
+  function pieces(semis, db) {
+    const n = semis.length, soft = evened(db), top = Pitch.percentile(Array.from(db).filter((_, i) => semis[i] === semis[i]), 0.95);
+    const near = frames(0.2), cuts = [0];
+    for (let i = near; i < n - near; i++) {
+      let least = true;
+      for (let k = i - near; k <= i + near && least; k++) if (soft[k] < soft[i] || (soft[k] === soft[i] && k < i)) least = false;
+      if (least) cuts.push(i);
+    }
+    cuts.push(n);
+    // How bad a cut is: nothing in real silence, a lot in the middle of a loud sound.
+    const bad = cuts.map((c, k) => (k === 0 || k === cuts.length - 1 ? 0 : Math.max(0, 1 - Math.max(0, top - soft[c]) / 25) * 6));
+    const wrong = seconds => (seconds < 2 ? (2 - seconds) * 2.5 : seconds > 6 ? (seconds - 6) * 0.8 : Math.abs(seconds - 4) * 0.1);
+    const cost = new Float64Array(cuts.length).fill(Infinity), back = new Int32Array(cuts.length);
+    cost[0] = 0;
+    for (let b = 1; b < cuts.length; b++) for (let a = b - 1; a >= 0; a--) {
+      const seconds = (cuts[b] - cuts[a]) * FRAME;
+      if (seconds > 15 && a < b - 1) break;
+      const c = cost[a] + bad[b] + wrong(seconds) + 0.3;
+      if (c < cost[b]) { cost[b] = c; back[b] = a; }
+    }
+    const out = [];
+    for (let b = cuts.length - 1; b > 0; b = back[b]) out.unshift([cuts[back[b]], cuts[b]]);
+    // The silence around a piece is not part of it. A piece without a voice is nothing to learn.
+    return out.map(([a, b]) => {
+      let from = a, to = b;
+      while (from < b && semis[from] !== semis[from]) from++;
+      while (to > from && semis[to - 1] !== semis[to - 1]) to--;
+      return to - from < frames(0.4) ? null : [Math.max(a, from - frames(0.15)), Math.min(b, to + frames(0.15))];
+    }).filter(Boolean);
+  }
+
+  /*
+    The one thing to change first: { text, from, to } with the place in frames of the original, or null when
+    nothing is clearly different. `words` is what the original does, see moves. Every moment of the original
+    is compared with the moment of yours that belongs to it, at the same height.
+  */
+  function advice(original, yours, shift, pairs, words) {
+    const n = original.length, sum = new Float64Array(n), many = new Uint16Array(n);
+    for (const [i, j] of pairs) if (original[i] === original[i] && yours[j] === yours[j]) { sum[i] += yours[j] - shift; many[i]++; }
+    const mine = Float32Array.from(sum, (v, i) => (many[i] ? v / many[i] : NaN));
+    const found = [], add = (weight, text, from, to) => found.push({ weight, text, from, to });
+    // `pairs` skips frames, so a neighbour also counts as heard.
+    const heard = i => { for (let k = Math.max(0, i - 6); k <= i + 6 && k < n; k++) if (many[k]) return true; return false; };
+    let begin = -1, last = -1;
+    for (let i = 0; i <= n; i++) {
+      if (i < n && original[i] === original[i] && !heard(i)) { if (begin < 0) begin = i; last = i; }
+      else if (begin >= 0 && (i === n || heard(i) || i - last > frames(0.3))) {
+        const long = (last + 1 - begin) * FRAME;
+        if (long >= 0.35) add(long * 4, 'your voice was not heard. Keep it going.', begin, last + 1);
+        begin = -1;
+      }
+    }
+    const some = (list, a, b) => Array.from(list.slice(a, b)).filter(v => v === v);
+    for (const { from, to, word } of words) {
+      const o = [], m = [];
+      for (let i = from; i < to; i++) if (many[i]) { o.push(original[i]); m.push(mine[i]); }
+      if (o.length < 3 || o.length < 0.3 * some(original, from, to).length / 4) continue;
+      const seconds = (to - from) * FRAME, end = Math.max(1, Math.round(o.length / 4));
+      const change = list => Pitch.median(list.slice(-end)) - Pitch.median(list.slice(0, end));
+      const width = list => Pitch.percentile(list, 0.95) - Pitch.percentile(list, 0.05);
+      if (word === 'up' || word === 'down') {
+        const way = word === 'up' ? 1 : -1, theirs = change(o) * way, you = change(m) * way, less = theirs - you;
+        if (less >= 1.2 && you < 0.65 * theirs) add(less, 'go ' + word + (you < 0.25 * theirs ? '. Yours stayed about the same.' : ' more.'), from, to);
+        else if (less <= -1.8 && you > 1.5 * theirs) add(-less * 0.7, 'go ' + word + ' less.', from, to);
+      } else if (word === 'wavy') {
+        if (width(m) < 0.5 * width(o)) add((width(o) - width(m)) * 0.8, 'let your voice wave more.', from, to);
+      } else if (seconds >= 0.4) {
+        const off = Pitch.median(m.map((v, k) => v - o[k]));
+        if (Math.abs(off) >= 1.2) add(Math.abs(off) * Math.min(1.3, 0.6 + seconds / 2), off > 0 ? 'you are too high. Go lower.' : 'you are too low. Go higher.', from, to);
+        else if (width(m) > width(o) + 1.8) add((width(m) - width(o)) * 0.6, 'keep your voice steady.', from, to);
+      }
+    }
+    if (!found.length) return null;
+    const best = found.reduce((a, b) => (b.weight > a.weight ? b : a)), at = (best.from + best.to) / 2 / n;
+    return { text: (at < 0.33 ? 'At the start, ' : at < 0.67 ? 'In the middle, ' : 'Near the end, ') + best.text, from: best.from, to: best.to };
+  }
+
   // Range: between which heights the voice is 96% of the time, so stray points do not count.
   function range(semis) {
     const v = Array.from(semis).filter(s => s === s);
     return v.length < frames(1) ? null : { low: Pitch.percentile(v, 0.02), high: Pitch.percentile(v, 0.98) };
   }
 
-  const api = { phrases, tune, timing, longNotes, breath, range, offPath, standOut, sameStress, levels, evened, gain, shape, moves };
+  const api = { phrases, tune, timing, longNotes, breath, range, offPath, standOut, sameStress, levels, evened, gain, shape, moves, pieces, advice };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Measure = api;
 })(typeof self !== 'undefined' ? self : this);
