@@ -92,6 +92,27 @@
     return RATE / (lo + b + Math.max(-1, Math.min(1, shift)));
   }
 
+  // Takes out the low hum of fans, traffic and handling, which hides the voice from the
+  // pitch reader. Two filters in a row, with these Q values, cut evenly below RUMBLE_HZ.
+  const RUMBLE_HZ = 75;
+  const RUMBLE_Q = [0.5412, 1.3066];
+
+  function cutRumble(x) {
+    const w = 2 * Math.PI * RUMBLE_HZ / RATE, c = Math.cos(w);
+    for (const q of RUMBLE_Q) {
+      const a = Math.sin(w) / (2 * q), all = 1 + a;
+      const b0 = (1 + c) / 2 / all, a1 = -2 * c / all, a2 = (1 - a) / all;
+      let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+      for (let i = 0; i < x.length; i++) {
+        const y = b0 * (x[i] - 2 * x1 + x2) - a1 * y1 - a2 * y2;
+        x2 = x1; x1 = x[i];
+        y2 = y1; y1 = y;
+        x[i] = y;
+      }
+    }
+    return x;
+  }
+
   function loudness(x, at, n) {
     let s = 0;
     for (let i = at; i < at + n; i++) { const v = x[i] || 0; s += v * v; }
@@ -413,7 +434,7 @@
     };
   }
 
-  const api = { RATE, HOP, FRAME_SEC, analyse, describe, compare, matchScore, LiveReader, LiveNumbers, loudness, median, percentile };
+  const api = { RATE, HOP, FRAME_SEC, analyse, describe, compare, matchScore, LiveReader, LiveNumbers, RUMBLE_HZ, RUMBLE_Q, cutRumble, loudness, median, percentile };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Pitch = api;
 })(typeof self !== 'undefined' ? self : this);

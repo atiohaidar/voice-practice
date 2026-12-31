@@ -9,7 +9,9 @@
   'use strict';
 
   const USUAL = { side: 0, up: -6 };       // what a face looking at the camera usually reads
-  const ROOM_SIDE = 12, ROOM_UP = 11;      // degrees that still count as looking at the camera
+  // Degrees that still count as looking at the camera. The screen starts just below
+  // the camera, so there is less room downwards: reading the screen is not eye contact.
+  const ROOM_SIDE = 12, ROOM_UP = 11, ROOM_DOWN = 6;
 
   let ready = null;
 
@@ -60,6 +62,7 @@
   class EyeCheck {
     constructor() {
       this.start = [];
+      this.tries = 0;
       this.zero = USUAL;
       this.spans = [];           // [from, to, looking] in seconds
       this.last = [];
@@ -69,20 +72,30 @@
     }
 
     // During the countdown you are asked to look at the camera, so that becomes the middle.
-    learn(d) { if (d && !d.closed) this.start.push(d); }
+    learn(d) {
+      this.tries++;
+      if (d && !d.closed) this.start.push(d);
+    }
+
+    // A slow phone needs longer than the countdown to get enough looks.
+    get ready() { return this.tries >= 6; }
 
     begin() {
       if (this.start.length < 4) return;
-      const side = middle(this.start.map(d => d.side)), up = middle(this.start.map(d => d.up));
-      // Far off means you were not looking at the camera yet, so the usual middle is safer.
-      if (Math.abs(side - USUAL.side) < 15 && Math.abs(up - USUAL.up) < 15) this.zero = { side, up };
+      const late = this.start.slice(this.start.length >> 1);     // the eyes need a moment to settle
+      const side = middle(late.map(d => d.side)), up = middle(late.map(d => d.up));
+      // Far to the side or down means you were not looking at the camera yet, so the usual middle
+      // is safer. Far up is fine: there is no screen up there, some faces just read higher.
+      const high = up - USUAL.up;
+      if (Math.abs(side - USUAL.side) < 15 && high > -15 && high < 30) this.zero = { side, up };
     }
 
     // Adds one look at second `t`.
     add(d, t) {
       this.total++;
       if (d) this.seen++;
-      let on = !!d && Math.hypot((d.side - this.zero.side) / ROOM_SIDE, (d.up - this.zero.up) / ROOM_UP) <= 1;
+      const up = d ? d.up - this.zero.up : 0;
+      let on = !!d && Math.hypot((d.side - this.zero.side) / ROOM_SIDE, up / (up < 0 ? ROOM_DOWN : ROOM_UP)) <= 1;
       if (d && d.closed) {                 // a blink keeps the answer from before, closed eyes do not
         this.blink = this.blink === undefined ? t : this.blink;
         on = t - this.blink < 0.5 && this.looking;

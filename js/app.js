@@ -121,7 +121,7 @@
       const x = buffer.getChannelData(c);
       for (let i = 0; i < length; i++) sound[i] += x[i] / buffer.numberOfChannels;
     }
-    return { sound, cut: buffer.length > length };
+    return { sound: Pitch.cutRumble(sound), cut: buffer.length > length };
   }
 
   // Leaves out the silence before the first tone and after the last sound.
@@ -201,7 +201,7 @@
     let problem = null;
     if (camera) Eyes.load().catch(() => {});       // starts loading while you answer the question
     try {
-      await mic.open(piece => hear(t, piece), camera);
+      await mic.open(piece => hear(t, piece), camera, () => lost(t));
     } catch (error) { problem = error; }
     for (const id of ['match', 'use-voice', 'use-camera']) $(id).disabled = false;
     if (take !== t) return mic.close();
@@ -210,6 +210,7 @@
       const why = {
         NotAllowedError: 'The microphone is not allowed yet. Allow it for this page in your browser, then try again.',
         NotFoundError: 'No microphone was found on this device.',
+        NotReadableError: 'Another app is using the microphone. Close it, then try again.',
       };
       say(why[problem.name] || 'The microphone can’t be opened here.', true);
       return;
@@ -223,11 +224,16 @@
     if (camera) await prepareEyes(t);
     if (take !== t) return;
     if (match || t.eyes) {
+      if (camera) scrollTo(0, 0);      // the numbers and the picture are at the top, by the lens
       if (match) say('Follow the line with your voice.');
       for (const n of ['3', '2', '1']) {
         $('count').hidden = false;
         $('count').textContent = n;
         await new Promise(r => setTimeout(r, 800));
+        if (take !== t) return;
+      }
+      for (let i = 0; i < 30 && t.eyes && !t.eyes.ready; i++) {
+        await new Promise(r => setTimeout(r, 100));
         if (take !== t) return;
       }
       $('count').hidden = true;
@@ -239,9 +245,21 @@
     tick(t);
   }
 
-  // The phone screen would switch off while you speak.
+  // The phone screen would switch off while you speak. The phone drops this when you leave the page.
   function keepAwake(t) {
     if (navigator.wakeLock) navigator.wakeLock.request('screen').then(l => { if (take === t) t.lock = l; else l.release(); }).catch(() => {});
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (take && document.visibilityState === 'visible') keepAwake(take);
+  });
+
+  // The microphone was taken away: keep what was recorded so far.
+  async function lost(t) {
+    if (take !== t) return;
+    const part = t.going;
+    await finish();
+    if (!take && (step === 'result' || !part)) say('The microphone was disconnected, so the recording stopped.', true);
   }
 
   // Every new piece of sound comes here.
@@ -395,11 +413,13 @@
 
   // ---- Result ----
 
+  // Drops the recording and goes back to where it was started.
+  function giveUp() {
+    if (mode === 'match') { drop(); backToLine(); } else home();
+  }
+
   async function finish() {
-    if (take && !take.going) {       // stopped before it began
-      if (mode === 'match') { drop(); backToLine(); } else home();
-      return;
-    }
+    if (take && !take.going) return giveUp();       // stopped before it began
     const t = drop();
     if (!t) return;
     const mine = job, match = mode === 'match';
@@ -515,7 +535,7 @@
   });
 
   addEventListener('resize', () => { if (step === 'line' || step === 'result') $('seek').hidden = graph.whole; });
-  addEventListener('pagehide', drop);
+  addEventListener('pagehide', () => { if (take) giveUp(); });
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => graph.draw());
   show('home');
 })();

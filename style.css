@@ -113,6 +113,10 @@ canvas { display: block; width: 100%; height: 100%; touch-action: pan-y; }
 progress { width: 200px; max-width: 60%; height: 6px; accent-color: var(--yours); }
 .count { font-size: 72px; font-weight: 800; line-height: 1; pointer-events: none; }
 
+/* With the camera, the numbers sit at the top edge, close to the lens. Your eyes follow them,
+   and where you look during the count is saved as "looking at the camera". */
+[data-mode="camera"] .count { position: fixed; inset: 4px 0 auto; z-index: 1; font-size: 44px; }
+
 .seek { display: block; width: 100%; height: 32px; margin: 8px 0 0; accent-color: var(--muted); }
 
 .legend {
@@ -145,6 +149,12 @@ progress { width: 200px; max-width: 60%; height: 6px; accent-color: var(--yours)
 .camera p { margin: 0; color: var(--text); font-size: 14px; line-height: 1.5; }
 .camera span { display: block; color: var(--muted); }
 [data-step="live"][data-mode="camera"] .stage { height: 38vh; min-height: 230px; }
+/* Stop stays in reach, also when the phone lies on its side. */
+[data-step="live"] .actions { position: sticky; bottom: 0; z-index: 1; padding: 8px 0; margin-top: 10px; background: var(--bg); }
+@media (max-height: 480px) {
+  .stage, [data-step="live"][data-mode="camera"] .stage { min-height: 170px; }
+  [data-step="home"] .stage { min-height: 230px; }
+}
 
 /* More info */
 .live { margin-top: 16px; }

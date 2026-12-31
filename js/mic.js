@@ -5,7 +5,8 @@
   class Mic {
     // onSound(Float32Array) is called about 50 times a second.
     // With camera, `stream` also holds the picture. If only the camera fails, the voice still opens.
-    async open(onSound, camera) {
+    // onEnd() is called when the microphone is taken away, for example unplugged.
+    async open(onSound, camera, onEnd) {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('no-mic');
       // Made first, while the tap still counts, because phones only start sound from a tap.
       const Context = window.AudioContext || window.webkitAudioContext;
@@ -23,24 +24,34 @@
           this.stream = await navigator.mediaDevices.getUserMedia({ audio });
           this.camera = false;
         }
+        this.stream.getAudioTracks()[0].addEventListener('ended', onEnd);
         await this.ctx.resume();
         const source = this.ctx.createMediaStreamSource(this.stream);
         const soft = this.ctx.createBiquadFilter();      // removes what 16,000 samples can't hold
         soft.type = 'lowpass';
         soft.frequency.value = 6500;
         source.connect(soft);
+        let clean = soft;                                // the same hum filter as for an uploaded file
+        for (const q of Pitch.RUMBLE_Q) {
+          const cut = this.ctx.createBiquadFilter();
+          cut.type = 'highpass';
+          cut.frequency.value = Pitch.RUMBLE_HZ;
+          cut.Q.value = 20 * Math.log10(q);              // the browser wants this one in decibels
+          clean.connect(cut);
+          clean = cut;
+        }
         const give = this.resampler(onSound);
         try {
           await this.ctx.audioWorklet.addModule('js/mic-worklet.js');
           this.tap = new AudioWorkletNode(this.ctx, 'mic-tap');
           this.tap.port.onmessage = e => give(e.data);
-          soft.connect(this.tap);
+          clean.connect(this.tap);
           this.tap.connect(this.ctx.destination);    // silent, but some browsers only run connected parts
         } catch (_) {
           // Older way, for browsers without worklets.
           this.tap = this.ctx.createScriptProcessor(1024, 1, 1);
           this.tap.onaudioprocess = e => give(e.inputBuffer.getChannelData(0).slice());
-          soft.connect(this.tap);
+          clean.connect(this.tap);
           this.tap.connect(this.ctx.destination);
         }
       } catch (error) {
