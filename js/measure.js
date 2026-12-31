@@ -368,7 +368,7 @@
       while (l > h.from && loud[l - 1] > h.top - 8) l--;
       while (r < h.to - 1 && loud[r + 1] > h.top - 8) r++;
       const tone = Array.from(a.semis.slice(l >> 1, (r >> 1) + 1)).filter(s => s === s);
-      if (tone.length > 1) list.push({ at: h.at >> 1, louder: h.top, longer: Math.log(r - l + 4), higher: Pitch.percentile(tone, 0.9), points: 0 });
+      if (tone.length > 1) list.push({ at: h.at >> 1, louder: h.top, longer: Math.log(r - l + 4), higher: Pitch.percentile(tone, 0.9), points: 0, why: [] });
     }
     if (list.length < 4) return [];
     for (const what of ['louder', 'longer', 'higher']) {
@@ -378,25 +378,26 @@
       });
       // In a flat recording nothing stands out, so small differences don't count as big ones.
       const usual = Math.max({ louder: 3, longer: 0.25, higher: 1 }[what], Math.sqrt(mean(extra.map(v => v * v))));
-      list.forEach((b, i) => { b.points += Math.max(-2, Math.min(3, extra[i] / usual)); });
+      list.forEach((b, i) => { b.points += Math.max(-2, Math.min(3, extra[i] / usual)); if (extra[i] >= 0.6 * usual) b.why.push([what, extra[i] / usual]); });
     }
     return list;
   }
 
-  // The clearest ones: at least 0.8 s apart and not more than one in 2 seconds. In frames.
+  // The clearest ones: at least 0.8 s apart and not more than one in 2 seconds. `at` is in frames, `why` has
+  // what makes it strong, the most important first: louder, longer or higher than the parts around it.
   function standOut(a) {
     const out = [];
     for (const b of bumps(a).sort((p, q) => q.points - p.points)) {
       if (b.points < 2.5 || out.length >= Math.max(1, a.count * FRAME / 2)) break;
-      if (out.every(o => Math.abs(o - b.at) >= frames(0.8))) out.push(b.at);
+      if (out.every(o => Math.abs(o.at - b.at) >= frames(0.8))) out.push({ at: b.at, why: b.why.sort((p, q) => q[1] - p[1]).map(w => w[0]) });
     }
-    return out.sort((p, q) => p - q);
+    return out.sort((p, q) => p.at - q.at);
   }
 
   // For every part that stands out in the original: does it stand out in yours too? null when you were silent there.
   function sameStress(marks, yours, pairs) {
     const mine = bumps(yours);
-    return marks.map(m => {
+    return marks.map(({ at: m }) => {
       const there = pairs.filter(([i]) => Math.abs(i - m) <= 2).map(p => p[1]);
       if (!mine.length || !there.some(j => yours.semis[j] === yours.semis[j])) return null;
       const at = Pitch.median(there), near = mine.filter(b => Math.abs(b.at - at) <= frames(0.16));
@@ -440,11 +441,85 @@
   }
 
   /*
+    Lines the two up in time like the score does, but here a sound may be held up to 3 seconds longer or
+    shorter. Returns pairs of frames [original, yours].
+  */
+  function pairUp(original, yours, shift, late) {
+    const EVERY = 2, n = Math.ceil(original.length / EVERY), m = Math.ceil(yours.length / EVERY), band = Math.round(frames(3) / EVERY), w = 2 * band + 1;
+    const move = new Uint8Array(n * w), off = Math.round(late / EVERY);
+    let prev = new Float64Array(w).fill(Infinity);
+    for (let i = 0; i < n; i++) {
+      const cur = new Float64Array(w).fill(Infinity), a = original[i * EVERY];
+      for (let k = 0; k < w; k++) {
+        const j = i + off - band + k;
+        if (j < 0 || j >= m) continue;
+        const b = yours[j * EVERY] - shift, hasA = a === a, hasB = b === b;
+        const cost = hasA && hasB ? Math.min(Math.abs(a - b), 6) / 6 : hasA || hasB ? 0.7 : 0;
+        let best = i === 0 ? 0.02 * j : Infinity, dir = 3;
+        if (i && prev[k] < best) { best = prev[k]; dir = 0; }
+        if (i && k + 1 < w && prev[k + 1] + 0.05 < best) { best = prev[k + 1] + 0.05; dir = 1; }
+        if (k && cur[k - 1] + 0.05 < best) { best = cur[k - 1] + 0.05; dir = 2; }
+        cur[k] = best + cost;
+        move[i * w + k] = dir;
+      }
+      prev = cur;
+    }
+    let k = -1;                        // what you do after the end costs nothing
+    for (let q = 0; q < w; q++) if (prev[q] < Infinity && (k < 0 || prev[q] < prev[k])) k = q;
+    const pairs = [];
+    for (let i = n - 1; i >= 0 && k >= 0;) {
+      pairs.push([i * EVERY, (i + off - band + k) * EVERY]);
+      const dir = move[i * w + k];
+      if (dir === 3) break;
+      if (dir === 0) i--; else if (dir === 1) { i--; k++; } else k--;
+    }
+    return pairs.reverse();
+  }
+
+  /*
+    Held sounds that you hold clearly shorter or longer: [{ from, to, theirs, yours }], the times in seconds,
+    the biggest difference first. Only where you are at the right height, otherwise it can't be known
+    which sound of yours belongs to it.
+  */
+  function lengths(original, yours, shift, late, words) {
+    const pairs = pairUp(original, yours, shift, late), out = [];
+    // A voice that goes another way says nothing about lengths, that is wrong first.
+    const near = pairs.filter(([i, j]) => original[i] === original[i] && yours[j] === yours[j]).map(([i, j]) => Math.abs(yours[j] - shift - original[i]));
+    if (near.filter(d => d < 1.5).length < 0.6 * near.length) return out;
+    const at = i => { const p = pairs.find(q => q[0] >= i) || pairs[pairs.length - 1]; return p ? p[1] : 0; };
+    const voice = (list, a, b) => { let n = 0; for (let i = Math.max(0, a); i < b && i < list.length; i++) if (list[i] === list[i]) n++; return n * FRAME; };
+    let end = original.length;
+    while (end > 0 && original[end - 1] !== original[end - 1]) end--;
+    for (const { from, to, word } of words) {
+      if (word === 'up' || word === 'down' || to - from < frames(0.4)) continue;
+      const there = pairs.filter(([i]) => i >= from && i < to);
+      const both = there.filter(([i, j]) => original[i] === original[i] && yours[j] === yours[j]);
+      if (both.length < 5 || Pitch.median(both.map(([i, j]) => Math.abs(yours[j] - shift - original[i]))) > 1) continue;
+      let last = both[both.length - 1][1] + 2;
+      if (to >= end - frames(0.1)) {               // the last sound: yours may go on after the original has ended
+        for (let j = last; j < yours.length && j - last <= frames(0.1); j++) if (Math.abs(yours[j] - shift - original[both[both.length - 1][0]]) < 1.5) last = j + 1;
+      }
+      const mine = (last - both[0][1]) * FRAME, theirs = (to - from) * FRAME, more = mine - theirs;
+      // There must really be less or more voice around here. Otherwise you held it, but at another height.
+      const a = Math.max(0, from - frames(0.6)), b = Math.min(end, to + frames(0.6));
+      const change = voice(yours, at(a), to >= end - frames(0.1) ? last : at(b)) - voice(original, a, b);
+      if (change * Math.sign(more) < 0.6 * Math.abs(more)) continue;
+      const clear = Math.abs(more) >= 0.6 ? 1.2 : 1.33;
+      if (Math.abs(more) >= 0.3 && mine > theirs * 0.2 && (mine < theirs / clear || mine > theirs * clear)) out.push({ from, to, theirs, yours: mine });
+    }
+    return out.sort((a, b) => Math.abs(b.yours - b.theirs) - Math.abs(a.yours - a.theirs));
+  }
+
+  /*
     The one thing to change first: { text, from, to } with the place in frames of the original, or null when
     nothing is clearly different. `words` is what the original does, see moves. Every moment of the original
-    is compared with the moment of yours that belongs to it, at the same height.
+    is compared with the moment of yours that belongs to it (`pairs`, from the score), at the same height.
   */
-  function advice(original, yours, shift, pairs, words) {
+  function advice(original, yours, shift, late, words, pairs) {
+    const held = lengths(original, yours, shift, late, words);
+    // The pairs of the score only bend 0.4 s, too little when all of yours is slower or quicker.
+    const voice = list => list.reduce((n, v) => n + (v === v), 0);
+    if (held.length || Math.abs(voice(yours) / voice(original) - 1) > 0.06) pairs = pairUp(original, yours, shift, late);
     const n = original.length, sum = new Float64Array(n), many = new Uint16Array(n);
     for (const [i, j] of pairs) if (original[i] === original[i] && yours[j] === yours[j]) { sum[i] += yours[j] - shift; many[i]++; }
     const mine = Float32Array.from(sum, (v, i) => (many[i] ? v / many[i] : NaN));
@@ -480,6 +555,10 @@
         else if (width(m) > width(o) + 1.8) add((width(m) - width(o)) * 0.6, 'keep your voice steady.', from, to);
       }
     }
+    for (const v of held) {
+      const more = v.yours - v.theirs, times = 'Yours was ' + v.yours.toFixed(1) + ' s, the original is ' + v.theirs.toFixed(1) + ' s.';
+      add(1 + Math.abs(more) * 2.5, (more < 0 ? 'too short. Hold it longer. ' : 'too long. Hold it shorter. ') + times, v.from, v.to);
+    }
     if (!found.length) return null;
     const best = found.reduce((a, b) => (b.weight > a.weight ? b : a)), at = (best.from + best.to) / 2 / n;
     return { text: (at < 0.33 ? 'At the start, ' : at < 0.67 ? 'In the middle, ' : 'Near the end, ') + best.text, from: best.from, to: best.to };
@@ -491,7 +570,7 @@
     return v.length < frames(1) ? null : { low: Pitch.percentile(v, 0.02), high: Pitch.percentile(v, 0.98) };
   }
 
-  const api = { phrases, tune, timing, longNotes, breath, range, offPath, standOut, sameStress, levels, evened, gain, shape, moves, pieces, advice };
+  const api = { phrases, tune, timing, longNotes, breath, range, offPath, standOut, sameStress, levels, evened, gain, shape, moves, pieces, advice, lengths, pairUp };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Measure = api;
 })(typeof self !== 'undefined' ? self : this);
