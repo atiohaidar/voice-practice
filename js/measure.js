@@ -138,6 +138,18 @@
     return drops.length ? { drop: Pitch.median(drops), longest, count: drops.length } : null;
   }
 
+  /*
+    Range: the lowest and highest note held for at least 0.3 s, so a stray point does not count.
+    A single note far away from all the others is most likely a reading mistake, so it is left out.
+  */
+  function range(semis) {
+    const list = held(semis, 0.3).notes.map(n => n[2]).sort((a, b) => a - b);
+    if (list.length < 2) return null;
+    while (list.length > 4 && list[1] - list[0] > 7) list.shift();
+    while (list.length > 4 && list[list.length - 1] - list[list.length - 2] > 7) list.pop();
+    return { low: list[0], high: list[list.length - 1] };
+  }
+
   // ---- Voice type ----
 
   // The usual range of each choir voice, as piano key numbers (60 is middle C).
@@ -160,7 +172,7 @@
     return { low, high, type: order[0].name, near: order[1].far - order[0].far < 6 ? order[1].name : null };
   }
 
-  const api = { phrases, tune, timing, longNotes, breath, voiceType, note };
+  const api = { phrases, tune, timing, longNotes, breath, range, voiceType, note };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Measure = api;
 })(typeof self !== 'undefined' ? self : this);
