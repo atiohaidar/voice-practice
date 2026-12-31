@@ -6,7 +6,7 @@
   const TIGHT = 26;          // a recording that fits at this width is shown whole
   const NOW_AT = 0.38;       // where "now" sits when scrolling, so the next part is visible
   const FREE_AT = 0.82;      // the same without an original, because there is no next part
-  const TOP = 20, FOOT = 34, LEFT = 74, SIDE = 14;
+  const TOP = 20, FOOT = 34, LEFT = 82, SIDE = 14;
   const CLOSEST = 6;         // how far you can zoom in
   const WIDEST = 0.25;       // and out: further than this, speech is only a grey block
   const LEAST = 14;          // semitones from the bottom to the top, at least
