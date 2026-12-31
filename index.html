@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500&family=Nunito:wght@700;800&display=swap">
-  <link rel="stylesheet" href="style.css?v=16">
+  <link rel="stylesheet" href="style.css?v=17">
 </head>
 <body>
   <main id="app" data-step="upload">
@@ -68,20 +68,15 @@
         <canvas id="map" aria-hidden="true"></canvas>
         <input id="seek" type="range" min="0" max="1" step="0.1" value="0" aria-label="Move along the recording">
       </div>
-      <button type="button" class="rate" id="rate" hidden>Speed 1×</button>
+      <button type="button" class="rate" id="rate" title="Key S" hidden>Speed 1×</button>
       <div class="zoom" role="group" aria-label="Zoom">
-        <button type="button" id="zoom-out" aria-label="Zoom out"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 10h11"/></svg></button>
-        <button type="button" id="zoom-in" aria-label="Zoom in"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 10h11M10 4.5v11"/></svg></button>
+        <button type="button" id="zoom-out" title="Key −" aria-label="Zoom out"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 10h11"/></svg></button>
+        <button type="button" id="zoom-in" title="Key +" aria-label="Zoom in"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 10h11M10 4.5v11"/></svg></button>
       </div>
     </div>
 
     <!-- Practise one part of the uploaded voice -->
-    <section class="part" id="part" aria-label="Practise a part" hidden>
-      <label for="part-from">From <output id="part-from-time"></output></label>
-      <input id="part-from" type="range" min="0" step="0.1" value="0">
-      <label for="part-to">To <output id="part-to-time"></output></label>
-      <input id="part-to" type="range" min="0" step="0.1" value="0">
-    </section>
+    <p class="part" id="part" role="status" hidden></p>
 
     <ul class="legend" id="legend" hidden>
       <li class="is-original" id="legend-original">Path to follow</li>
@@ -135,10 +130,10 @@
     </section>
 
     <div class="actions" id="actions">
-      <button type="button" class="button" id="play" hidden>Play</button>
-      <button type="button" class="button" id="choose" aria-expanded="false" aria-controls="part" hidden>Practise a part</button>
+      <button type="button" class="button" id="play" title="Space. Arrow keys: 3 seconds, with Shift half a second" hidden>Play</button>
+      <button type="button" class="button" id="choose" aria-controls="part" title="Or drag on the graph. Keys [ and ] set the ends, Esc uses all of it" hidden>Practise a part</button>
       <button type="button" class="button primary" id="match" hidden>Match it with your voice</button>
-      <button type="button" class="button primary" id="stop" hidden>Stop</button>
+      <button type="button" class="button primary" id="stop" title="Space" hidden>Stop</button>
       <button type="button" class="button" id="more" aria-expanded="false" aria-controls="live" hidden>More info</button>
       <button type="button" class="button quiet" id="home" hidden>Start over</button>
     </div>
@@ -161,11 +156,12 @@
     </section>
   </main>
 
-  <script src="js/pitch.js?v=16"></script>
-  <script src="js/measure.js?v=16"></script>
-  <script src="js/graph.js?v=16"></script>
-  <script src="js/mic.js?v=16"></script>
-  <script src="js/eyes.js?v=16"></script>
-  <script src="js/app.js?v=16"></script>
+  <script src="js/pitch.js?v=17"></script>
+  <script src="js/measure.js?v=17"></script>
+  <script src="js/graph.js?v=17"></script>
+  <script src="js/stretch.js?v=17"></script>
+  <script src="js/mic.js?v=17"></script>
+  <script src="js/eyes.js?v=17"></script>
+  <script src="js/app.js?v=17"></script>
 </body>
 </html>

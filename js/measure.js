@@ -22,6 +22,25 @@
     return out.filter(([a, b]) => b - a >= frames(0.16));
   }
 
+  /*
+    The ups and downs of a short part in words: every turn of at least 2 semitones counts, smaller ones
+    are left out. `semis` is the smooth line that is drawn. null when there is too little voice.
+  */
+  function shape(semis) {
+    const v = Array.from(semis).filter(s => s === s);
+    if (v.length < frames(0.2)) return null;
+    const moves = [];
+    let low = v[0], high = v[0], way = 0;
+    for (const s of v) {
+      if (way >= 0 && s > high) { high = s; if (way) low = s; }
+      if (way <= 0 && s < low) { low = s; if (way) high = s; }
+      if (way !== 1 && s - low >= 2) { moves.push('up'); way = 1; high = low = s; }
+      else if (way !== -1 && high - s >= 2) { moves.push('down'); way = -1; high = low = s; }
+    }
+    if (!moves.length) return 'Stays at about the same height.';
+    return moves.length > 3 ? 'Goes up and down several times.' : 'Goes ' + moves.join(', then ') + '.';
+  }
+
   // The loudness evened out over about 0.2 s, for the hills under the line. `from` works out only the newest part.
   function evened(db, out = [], from = 0) {
     for (let i = Math.max(0, from); i < db.length; i++) {
@@ -265,7 +284,7 @@
     return v.length < frames(1) ? null : { low: Pitch.percentile(v, 0.02), high: Pitch.percentile(v, 0.98) };
   }
 
-  const api = { phrases, tune, timing, longNotes, breath, range, offPath, standOut, sameStress, levels, evened, gain };
+  const api = { phrases, tune, timing, longNotes, breath, range, offPath, standOut, sameStress, levels, evened, gain, shape };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Measure = api;
 })(typeof self !== 'undefined' ? self : this);
